@@ -147,9 +147,20 @@ class ObservabilityComposeProjectTest(unittest.TestCase):
 
 class NginxSingleSourceTest(unittest.TestCase):
     def test_nginx_conf_exists_exactly_once(self):
-        found = [str(p) for p in tracked_files() if p.name == "nginx.conf"]
+        self.assertTrue(NGINX_CONF.is_file(), "nginx.conf must exist under deploy/kustomize/base")
+        # When this product is a git submodule, the adopter index only has a gitlink for
+        # infra/, so list nginx.conf inside the infrastructure repository itself.
+        out = subprocess.run(
+            ["git", "ls-files", "-z", "deploy/kustomize/base/nginx.conf"],
+            cwd=INFRA,
+            capture_output=True,
+            check=True,
+        ).stdout.decode("utf-8")
+        found = [p for p in out.split("\0") if p]
         self.assertEqual(
-            [NGINX_TRACKED], found, f"nginx.conf copies: {found}"
+            ["deploy/kustomize/base/nginx.conf"],
+            found,
+            f"nginx.conf copies in the infrastructure repo: {found}",
         )
 
     def test_kustomize_generates_the_configmap_from_the_file(self):
