@@ -15,12 +15,17 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-INFRA = REPO_ROOT / "infra"
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT
+
 NGINX_CONF = INFRA / "deploy" / "kustomize" / "base" / "nginx.conf"
 KUSTOMIZE_BASE = INFRA / "deploy" / "kustomize" / "base"
 PROD_COMPOSE = REPO_ROOT / "docker-compose.prod.yml"
 OBSERVABILITY_COMPOSE = INFRA / "observability" / "docker-compose.yml"
+NGINX_TRACKED = (
+    "infra/deploy/kustomize/base/nginx.conf"
+    if ADOPTER_CHECKOUT
+    else "deploy/kustomize/base/nginx.conf"
+)
 
 REQUIRED_PATHS = (
     "observability/docker-compose.yml",
@@ -91,6 +96,7 @@ class InfraLayoutTest(unittest.TestCase):
         missing = [p for p in REQUIRED_PATHS if not (INFRA / p).exists()]
         self.assertEqual([], missing, f"missing under infra/: {missing}")
 
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "legacy monorepo paths only apply in the adopter checkout")
     def test_legacy_locations_no_longer_exist(self):
         present = [p for p in LEGACY_PATHS if (REPO_ROOT / p).exists()]
         self.assertEqual([], present, f"legacy locations still present: {present}")
@@ -143,7 +149,7 @@ class NginxSingleSourceTest(unittest.TestCase):
     def test_nginx_conf_exists_exactly_once(self):
         found = [str(p) for p in tracked_files() if p.name == "nginx.conf"]
         self.assertEqual(
-            ["infra/deploy/kustomize/base/nginx.conf"], found, f"nginx.conf copies: {found}"
+            [NGINX_TRACKED], found, f"nginx.conf copies: {found}"
         )
 
     def test_kustomize_generates_the_configmap_from_the_file(self):
@@ -155,6 +161,7 @@ class NginxSingleSourceTest(unittest.TestCase):
         self.assertNotIn("reverse-proxy-configmap.yaml", kustomization.get("resources", []))
         self.assertFalse((KUSTOMIZE_BASE / "reverse-proxy-configmap.yaml").exists())
 
+    @unittest.skipUnless(ADOPTER_CHECKOUT and PROD_COMPOSE.is_file(), "adopter compose absent")
     def test_prod_compose_mounts_the_same_file(self):
         compose = PROD_COMPOSE.read_text(encoding="utf-8")
         self.assertIn("./infra/deploy/kustomize/base/nginx.conf:/etc/nginx/nginx.conf", compose)
@@ -174,6 +181,7 @@ class NginxSingleSourceTest(unittest.TestCase):
 
 
 class InfraDocumentationTest(unittest.TestCase):
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "adopter architecture docs live in the application repo")
     def test_docs_link_to_infra_documentation(self):
         for doc in ("207-monitoring", "209-deployment"):
             text = (REPO_ROOT / "docs" / "200-architecture" / doc / "README.md").read_text(
@@ -186,8 +194,12 @@ class InfraDocumentationTest(unittest.TestCase):
         for guide in ("PREPARATION", "CONFIGURATION", "DEFINITION", "OPERATION"):
             self.assertIn(f"docs/{guide}.md", readme, f"infra/README.md must link {guide}")
 
+    def test_system_contract_is_documented(self):
+        self.assertTrue((INFRA / "docs" / "SYSTEM-CONTRACT.md").is_file())
+
 
 class ConsumersFollowNewPathsTest(unittest.TestCase):
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "legacy path scan covers the adopter monorepo")
     def test_no_active_file_references_a_legacy_path(self):
         offenders = []
         for path in tracked_files():

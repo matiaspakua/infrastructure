@@ -10,10 +10,13 @@ import os
 import re
 import unittest
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
 POM = os.path.join(REPO_ROOT, "backend-api", "pom.xml")
 FRONTEND_PROPS = os.path.join(REPO_ROOT, "frontend", "sonar-project.properties")
-SCRIPT = os.path.join(REPO_ROOT, "infra", "scripts", "run-sonar.sh")
+SCRIPT = os.path.join(INFRA, "scripts", "run-sonar.sh")
 SECRET = re.compile(r"sq[pua]_[0-9a-f]{20,}|(?i:password)\s*=\s*\S+")
 
 
@@ -33,6 +36,7 @@ def load_properties(path):
 
 
 class SonarAnalysisTest(unittest.TestCase):
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "Sonar project files live in the adopter repository")
     def test_backend_properties(self):
         pom = read(POM)
         self.assertIn("<sonar.projectKey>notaire-backend</sonar.projectKey>", pom)
@@ -41,6 +45,7 @@ class SonarAnalysisTest(unittest.TestCase):
         self.assertRegex(pom, r"<sonar.coverage.exclusions>[^<]*com/licensis/notaire/dto/")
         self.assertNotRegex(pom, r"<sonar.coverage.exclusions>[^<]*com/licensis/notaire/jpa/")
 
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "Sonar project files live in the adopter repository")
     def test_frontend_properties_and_reports(self):
         props = load_properties(FRONTEND_PROPS)
         self.assertEqual("notaire-frontend", props["sonar.projectKey"])
@@ -70,14 +75,14 @@ class SonarAnalysisTest(unittest.TestCase):
         ):
             self.assertIn(metric, script, metric)
         self.assertIn('error=0', script)
-        report = os.path.join(REPO_ROOT, "infra", "scripts", "sonar-severity-report.py")
+        report = os.path.join(INFRA, "scripts", "sonar-severity-report.py")
         self.assertTrue(os.path.isfile(report), "sonar-severity-report.py")
         body = read(report)
         self.assertIn("notaire-backend", body)
         self.assertIn("notaire-frontend", body)
         for severity in ("BLOCKER", "CRITICAL", "MAJOR"):
             self.assertIn(severity, body)
-        inventory = os.path.join(REPO_ROOT, "infra", "scripts", "sonar-legacy-inventory.py")
+        inventory = os.path.join(INFRA, "scripts", "sonar-legacy-inventory.py")
         self.assertTrue(os.path.isfile(inventory), "sonar-legacy-inventory.py (#1535)")
 
     def test_script_exposes_git_scm_to_frontend_scanner(self):
@@ -92,6 +97,7 @@ class SonarAnalysisTest(unittest.TestCase):
         self.assertIn("sonar.projectBaseDir=/usr/src/frontend", script)
         self.assertIn('sonar.projectKey="$BACKEND_KEY"', script)
 
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "Sonar project files live in the adopter repository")
     def test_no_credentials_in_configuration(self):
         for path in (POM, FRONTEND_PROPS):
             self.assertIsNone(SECRET.search(read(path)), path)

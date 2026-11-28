@@ -22,9 +22,12 @@ import urllib.request
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PROMETHEUS_DIR = os.path.join(REPO_ROOT, "infra", "observability", "prometheus")
-DASHBOARDS = os.path.join(REPO_ROOT, "infra", "observability", "grafana", "provisioning", "dashboards", "*.json")
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+PROMETHEUS_DIR = os.path.join(INFRA, "observability", "prometheus")
+DASHBOARDS = os.path.join(INFRA, "observability", "grafana", "provisioning", "dashboards", "*.json")
 BACKEND_HEALTH = "http://localhost:8080/actuator/health"
 ACTUATOR_USER = os.environ.get("ACTUATOR_USER", "ci-e2e-actuator-user")
 ACTUATOR_PASSWORD = os.environ.get("ACTUATOR_PASSWORD", "ci-e2e-actuator-pass")

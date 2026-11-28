@@ -11,20 +11,23 @@ import json
 import os
 import unittest
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
 DASHBOARDS = os.path.join(
-    REPO_ROOT, "infra", "observability", "grafana", "provisioning", "dashboards"
+    INFRA, "observability", "grafana", "provisioning", "dashboards"
 )
-INVENTORY_PATH = os.path.join(REPO_ROOT, "infra", "scripts", "grafana_panel_inventory.py")
-VERIFY_SCRIPT = os.path.join(REPO_ROOT, "infra", "scripts", "verify_grafana_panels.py")
-VERIFY_SH = os.path.join(REPO_ROOT, "infra", "scripts", "verify-signals.sh")
-OPERATION = os.path.join(REPO_ROOT, "infra", "docs", "OPERATION.md")
+INVENTORY_PATH = os.path.join(INFRA, "scripts", "grafana_panel_inventory.py")
+VERIFY_SCRIPT = os.path.join(INFRA, "scripts", "verify_grafana_panels.py")
+VERIFY_SH = os.path.join(INFRA, "scripts", "verify-signals.sh")
+OPERATION = os.path.join(INFRA, "docs", "OPERATION.md")
 
 
 def load_inventory():
     import sys
 
-    scripts = os.path.join(REPO_ROOT, "infra", "scripts")
+    scripts = os.path.join(INFRA, "scripts")
     if scripts not in sys.path:
         sys.path.insert(0, scripts)
     import grafana_panel_inventory  # noqa: WPS433 — offline load from infra/scripts

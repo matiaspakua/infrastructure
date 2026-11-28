@@ -14,8 +14,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-QUERIES = os.path.join(REPO_ROOT, "infra", "observability", "prometheus", "postgres_exporter.yml")
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+QUERIES = os.path.join(INFRA, "observability", "prometheus", "postgres_exporter.yml")
 DASHBOARD = os.path.join(
     REPO_ROOT,
     "infra",

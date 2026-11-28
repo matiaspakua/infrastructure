@@ -11,8 +11,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OBS = os.path.join(REPO_ROOT, "infra", "observability")
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+OBS = os.path.join(INFRA, "observability")
 DASHBOARDS = os.path.join(OBS, "grafana", "provisioning", "dashboards")
 
 # Compose service -> name of its Homer entry.

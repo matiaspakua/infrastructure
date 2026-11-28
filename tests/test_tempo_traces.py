@@ -10,8 +10,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OBS = os.path.join(REPO_ROOT, "infra", "observability")
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+OBS = os.path.join(INFRA, "observability")
 
 
 def load_yaml(*parts):
@@ -35,6 +38,7 @@ class TracingTest(unittest.TestCase):
         exporter = pipeline["exporters"][0]
         self.assertIn("tempo:4317", config["exporters"][exporter]["endpoint"])
 
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "backend sources live in the adopter repository")
     def test_backend_uses_otel_tracer(self):
         pom = read("backend-api", "pom.xml")
         self.assertIn("spring-boot-starter-opentelemetry", pom)

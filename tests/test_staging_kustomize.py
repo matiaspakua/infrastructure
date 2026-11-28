@@ -26,8 +26,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-KUSTOMIZE_ROOT = os.path.join(REPO_ROOT, "infra", "deploy", "kustomize")
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+KUSTOMIZE_ROOT = os.path.join(INFRA, "deploy", "kustomize")
 BASE_DIR = os.path.join(KUSTOMIZE_ROOT, "base")
 STAGING_DIR = os.path.join(KUSTOMIZE_ROOT, "overlays", "staging")
 DEPLOYMENT_GUIDE = os.path.join(
@@ -304,6 +307,7 @@ class StagingKustomizeTest(unittest.TestCase):
             f"SPRING_FLYWAY_BASELINE_ON_MIGRATE must be absent or false, got: {value}",
         )
 
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "release-please manifest lives in the adopter repository")
     def test_staging_uses_ghcr_image_tags(self):
         docs = kustomize_build(STAGING_DIR)
         images = {}
@@ -352,6 +356,7 @@ class StagingKustomizeTest(unittest.TestCase):
         joined = "\n".join(collect_strings(docs)).lower()
         self.assertNotIn("pgadmin", joined)
 
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "deployment docs live in the adopter repository")
     def test_deployment_docs_mention_kustomize(self):
         self.assertTrue(os.path.isfile(DEPLOYMENT_GUIDE), f"missing {DEPLOYMENT_GUIDE}")
         with open(DEPLOYMENT_GUIDE, encoding="utf-8") as f:

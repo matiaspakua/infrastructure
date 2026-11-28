@@ -11,10 +11,13 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-LOKI_DIR = os.path.join(REPO_ROOT, "infra", "observability", "loki")
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+LOKI_DIR = os.path.join(INFRA, "observability", "loki")
 DATASOURCES = os.path.join(
-    REPO_ROOT, "infra", "observability", "grafana", "provisioning", "datasources", "datasources.yml"
+    INFRA, "observability", "grafana", "provisioning", "datasources", "datasources.yml"
 )
 
 

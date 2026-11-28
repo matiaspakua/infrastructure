@@ -11,8 +11,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OBS = os.path.join(REPO_ROOT, "infra", "observability")
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+OBS = os.path.join(INFRA, "observability")
 
 
 def load_yaml(path):
@@ -46,6 +49,7 @@ class MetricsPipelineTest(unittest.TestCase):
         self.assertIn("metrics", config["service"]["pipelines"])
         self.assertIn("otel-collector", jobs_by_service())
 
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "backend/frontend sources live in the adopter repository")
     def test_backend_exports_otlp_and_keeps_actuator(self):
         pom = read("backend-api", "pom.xml")
         self.assertIn("micrometer-registry-otlp", pom)
@@ -60,6 +64,9 @@ class MetricsPipelineTest(unittest.TestCase):
     def test_frontend_scrape_job(self):
         job, static = jobs_by_service()["frontend-metrics"]
         self.assertEqual("/api/metrics", job["metrics_path"])
+
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "frontend package.json lives in the adopter repository")
+    def test_frontend_uses_prom_client(self):
         self.assertIn("prom-client", read("frontend", "package.json"))
 
     def test_exporters_scraped(self):

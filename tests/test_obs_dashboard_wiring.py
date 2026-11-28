@@ -16,8 +16,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OBS = os.path.join(REPO_ROOT, "infra", "observability")
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+OBS = os.path.join(INFRA, "observability")
 DASHBOARDS = os.path.join(OBS, "grafana", "provisioning", "dashboards")
 QUERIES = os.path.join(OBS, "prometheus", "postgres_exporter.yml")
 COMPOSE = os.path.join(OBS, "docker-compose.yml")
@@ -98,6 +101,7 @@ class PostgresDashboardPromqlTest(unittest.TestCase):
 
 
 class VersionPanelsTest(unittest.TestCase):
+    @unittest.skipUnless(ADOPTER_CHECKOUT, "application.properties lives in the adopter repository")
     def test_micrometer_tags_carry_packaged_version(self):
         with open(APP_PROPS, encoding="utf-8") as handle:
             properties = handle.read()

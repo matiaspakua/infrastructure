@@ -12,12 +12,13 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-OBS = REPO_ROOT / "infra" / "observability"
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+
+OBS = INFRA / "observability"
 GRAFANA_INI = OBS / "grafana" / "grafana.ini"
 OBS_COMPOSE = OBS / "docker-compose.yml"
 PROD_COMPOSE = REPO_ROOT / "docker-compose.prod.yml"
-KUSTOMIZE = REPO_ROOT / "infra" / "deploy" / "kustomize"
+KUSTOMIZE = INFRA / "deploy" / "kustomize"
 
 
 def load_compose():

@@ -10,8 +10,11 @@ import importlib.util
 import os
 import unittest
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SCRIPT = os.path.join(REPO_ROOT, "infra", "scripts", "verify_signals.py")
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+SCRIPT = os.path.join(INFRA, "scripts", "verify_signals.py")
 
 
 def load_module():

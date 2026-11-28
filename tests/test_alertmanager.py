@@ -14,8 +14,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OBS = os.path.join(REPO_ROOT, "infra", "observability")
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+OBS = os.path.join(INFRA, "observability")
 PROM = os.path.join(OBS, "prometheus")
 PROMETHEUS_IMAGE = "prom/prometheus:v3.15.0"
 ALERTMANAGER_IMAGE = "prom/alertmanager:v0.34.1"

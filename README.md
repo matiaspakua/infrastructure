@@ -1,18 +1,17 @@
-# Notaire infrastructure
+# Infrastructure
 
-Everything that runs **around** the Notaire application: the observability and
-code-quality stack, the Kubernetes staging manifests, the reverse-proxy config and
-the load test. This folder is self-contained and prepared to live in its own
-repository; for now it sits inside the application repository (#1179).
+Multi-system observability and operations stack: Prometheus, Grafana, Loki,
+Tempo, OpenTelemetry Collector, SonarQube, Homer, Kustomize helpers and k6.
 
-Project-level documentation (architecture, ADRs, business) stays in
-[`docs/`](../docs/README.md); everything specific to configuring, preparing,
-defining and running the infrastructure is here.
+Adopting applications (for example [Notaire](https://github.com/matiaspakua/notaire))
+consume this repository as a git submodule and **publish** a system descriptor
+plus runtime metrics, logs and traces. See [docs/SYSTEM-CONTRACT.md](docs/SYSTEM-CONTRACT.md).
 
 ## Guides
 
 | Guide | Answers |
 |-------|---------|
+| [SYSTEM-CONTRACT](docs/SYSTEM-CONTRACT.md) | How a system connects and what it must publish |
 | [PREPARATION](docs/PREPARATION.md) | What do I need installed and running first? |
 | [CONFIGURATION](docs/CONFIGURATION.md) | Which variables and config files do I set? |
 | [DEFINITION](docs/DEFINITION.md) | What is defined here, and how does it couple to the application? |
@@ -21,28 +20,31 @@ defining and running the infrastructure is here.
 ## Layout
 
 ```text
-infra/
-  observability/   Prometheus, Grafana, Loki/Promtail, SonarQube, Homer (compose)
-  deploy/          Kubernetes (Kustomize) base + staging overlay, shared nginx.conf
-  performance/k6   load test
-  scripts/         start-infra, check-infra, run-sonar, generate-report
-  docs/            the four guides above
-  .env.example     variables this folder needs
+observability/   Prometheus, Grafana, Loki/Promtail, SonarQube, Homer (compose)
+deploy/          Kubernetes (Kustomize) base + staging overlay, shared nginx.conf
+performance/k6   load test
+scripts/         start-infra, check-infra, render-system, run-sonar
+systems/         descriptor schema + example fixture
+docs/            guides + system contract
 ```
 
-## Quick start
+## Quick start (adopter with submodule at `infra/`)
 
 ```bash
-bash workspace/stack/start.sh                       # 1) the application (creates its network)
-cp infra/.env.example infra/.env            # 2) once
-bash infra/scripts/start-infra.sh           # 3) observability + SonarQube
-bash infra/scripts/check-infra.sh           # 4) verify
+# 1) application compose creates the Docker network named in ops/system.yaml
+bash workspace/stack/start.sh
+# 2) once
+cp infra/.env.example infra/.env
+# 3) descriptor (Notaire: ops/system.yaml) + observability stack
+bash infra/scripts/start-infra.sh
+bash infra/scripts/check-infra.sh
 ```
 
-Or both at once: `bash workspace/stack/start-all.sh`. Then open http://localhost:8888.
+Open http://localhost:8888 (Homer).
 
-## Guard tests
+## Verify
 
-`python3 infra/tests/test_infra_standalone.py` enforces the layout, self-containment
-and the single `nginx.conf`; the other `scripts/test_*.py` guards cover images,
-Prometheus hardening, Kustomize and the load test.
+```bash
+pip install pyyaml
+bash verify.sh
+```

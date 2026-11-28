@@ -12,9 +12,10 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
-PROD = ROOT / "docker-compose.prod.yml"
-BASE = ROOT / "infra" / "deploy" / "kustomize" / "base"
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT
+
+PROD = REPO_ROOT / "docker-compose.prod.yml"
+BASE = INFRA / "deploy" / "kustomize" / "base"
 
 
 def prod_backend_env() -> dict:
@@ -28,6 +29,7 @@ def kustomize_backend_env() -> dict:
     return {item["name"]: item for item in container["env"]}
 
 
+@unittest.skipUnless(ADOPTER_CHECKOUT, "production compose lives in the adopter repository")
 class ProductionComposeAuthTest(unittest.TestCase):
     def test_mfa_key_is_required(self):
         value = str(prod_backend_env().get("NOTAIRE_MFA_ENCRYPTION_KEY", ""))

@@ -338,7 +338,8 @@ networks:
     driver: bridge
   notaire-app-network:
     external: true
-    name: notaire_notary-network
+    # Overridden from SYSTEM_DESCRIPTOR via APP_NETWORK (see scripts/common.sh).
+    name: ${APP_NETWORK:-notaire_notary-network}
 
 volumes:
   sonarqube_data:

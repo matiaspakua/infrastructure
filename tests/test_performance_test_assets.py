@@ -12,8 +12,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-K6_SCRIPT_PATH = os.path.join(REPO_ROOT, "infra", "performance", "k6", "load-test.js")
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+K6_SCRIPT_PATH = os.path.join(INFRA, "performance", "k6", "load-test.js")
 WORKFLOW_PATH = os.path.join(REPO_ROOT, ".github", "workflows", "performance-test.yml")
 
 
@@ -79,6 +82,7 @@ class K6LoadTestScriptTest(unittest.TestCase):
         self.assertIn("summary.json", self.script)
 
 
+@unittest.skipUnless(ADOPTER_CHECKOUT, "performance workflow lives in the adopter repository")
 class PerformanceTestWorkflowTest(unittest.TestCase):
 
     @classmethod

@@ -9,8 +9,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "infra" / "scripts" / "sonar-legacy-inventory.py"
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+
+SCRIPT = INFRA / "scripts" / "sonar-legacy-inventory.py"
 INVENTORY_DOC = REPO_ROOT / "docs" / "300-development" / "SONAR-LEGACY-VULN-INVENTORY.md"
 
 FIXTURE_ISSUES = {

@@ -5,9 +5,10 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
-RUNBOOK = REPO / "infra" / "docs" / "INCIDENT-RUNBOOK.md"
-OPERATION = REPO / "infra" / "docs" / "OPERATION.md"
+from _layout import INFRA
+
+RUNBOOK = INFRA / "docs" / "INCIDENT-RUNBOOK.md"
+OPERATION = INFRA / "docs" / "OPERATION.md"
 
 
 class IncidentRunbookTest(unittest.TestCase):

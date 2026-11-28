@@ -16,7 +16,8 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT  # noqa: E402
+
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 START_SCRIPT = REPO_ROOT / "workspace" / "stack" / "start.sh"
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
@@ -63,6 +64,7 @@ def published_to_target(service):
     return {(int(p["published"]), int(p["target"])) for p in service.get("ports", [])}
 
 
+@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
 class ComposeParametrisationTest(unittest.TestCase):
     def test_container_names_are_overridable_with_current_default(self):
         services = raw_services()
@@ -80,6 +82,7 @@ class ComposeParametrisationTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("docker"), "docker not installed")
+@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
 class RenderedConfigTest(unittest.TestCase):
     def test_defaults_render_the_historical_names_and_ports(self):
         services = rendered_config({})
@@ -96,6 +99,7 @@ class RenderedConfigTest(unittest.TestCase):
             )
 
 
+@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
 class StartScriptTest(unittest.TestCase):
     def test_start_script_follows_the_configured_ports(self):
         text = START_SCRIPT.read_text(encoding="utf-8")
@@ -124,6 +128,7 @@ class StartScriptTest(unittest.TestCase):
         self.assertIn("export TZ", text)
 
 
+@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
 class ComposeTimezoneTest(unittest.TestCase):
     def test_postgres_backend_frontend_receive_tz(self):
         services = raw_services()
@@ -132,6 +137,7 @@ class ComposeTimezoneTest(unittest.TestCase):
             self.assertEqual("${TZ:-UTC}", env.get("TZ"), name)
 
 
+@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
 class DocumentationTest(unittest.TestCase):
     def test_env_example_lists_every_override_key(self):
         declared = ENV_EXAMPLE.read_text(encoding="utf-8")

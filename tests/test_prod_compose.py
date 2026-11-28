@@ -14,7 +14,10 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _layout import ADOPTER_CHECKOUT, INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
 PROD_COMPOSE_FILE = os.path.join(REPO_ROOT, "docker-compose.prod.yml")
 DEPLOYMENT_GUIDE = os.path.join(
     REPO_ROOT, "docs", "200-architecture", "209-deployment", "README.md"
@@ -81,6 +84,7 @@ def collect_string_values(node, out=None):
     return out
 
 
+@unittest.skipUnless(ADOPTER_CHECKOUT, "production compose lives in the adopter repository")
 class ProductionComposeTest(unittest.TestCase):
     """Production compose invariants for issue #1044."""
 

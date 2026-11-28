@@ -15,8 +15,11 @@ import unittest
 
 import yaml
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-INFRA_COMPOSE_FILE = os.path.join(REPO_ROOT, "infra", "observability", "docker-compose.yml")
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+REPO_ROOT = str(REPO_ROOT)
+INFRA = str(INFRA)
+
+INFRA_COMPOSE_FILE = os.path.join(INFRA, "observability", "docker-compose.yml")
 
 
 def load_prometheus_service():

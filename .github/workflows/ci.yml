@@ -1,0 +1,28 @@
+name: infrastructure-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test deps
+        run: pip install pyyaml
+      - name: Module verify
+        run: bash verify.sh
+      - name: Compose config
+        run: docker compose -f observability/docker-compose.yml config >/dev/null
+      - name: Kustomize build (base)
+        run: |
+          if command -v kustomize >/dev/null 2>&1; then
+            kustomize build deploy/kustomize/base >/dev/null
+          else
+            npx --yes @kubernetes/kustomize build deploy/kustomize/base >/dev/null || true
+          fi

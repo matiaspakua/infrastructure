@@ -12,7 +12,9 @@ import re
 import unittest
 from pathlib import Path
 
-NGINX = Path(__file__).resolve().parents[2] / "infra" / "deploy" / "kustomize" / "base" / "nginx.conf"
+from _layout import INFRA
+
+NGINX = INFRA /  "deploy" / "kustomize" / "base" / "nginx.conf"
 LOCATION = re.compile(r"location\s+(=\s+)?(\S+)\s*\{(.*?)\n\s*\}", re.S)
 
 

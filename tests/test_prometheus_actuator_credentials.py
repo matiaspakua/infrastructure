@@ -10,9 +10,10 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-OBSERVABILITY = REPO_ROOT / "infra" / "observability"
-HELPER = REPO_ROOT / "infra" / "scripts" / "ensure-actuator-credentials.sh"
+from _layout import INFRA, REPO_ROOT  # noqa: E402
+
+OBSERVABILITY = INFRA / "observability"
+HELPER = INFRA / "scripts" / "ensure-actuator-credentials.sh"
 SECRET_DIR = "/run/secrets"
 
 
@@ -54,7 +55,7 @@ class ComposeSecretsTest(unittest.TestCase):
 
 class ExampleEnvTest(unittest.TestCase):
     def test_templates_ship_a_placeholder(self):
-        for template in (REPO_ROOT / ".env.example", REPO_ROOT / "infra" / ".env.example"):
+        for template in (REPO_ROOT / ".env.example", INFRA / ".env.example"):
             with self.subTest(template=template.name):
                 self.assertTrue(env_value(template, "ACTUATOR_PASSWORD").startswith("change-me"))
 
