@@ -1,5 +1,7 @@
 # Infrastructure
 
+**Release pin:** `infra-v1.0.0` — Notaire consumes this tag (or the matching commit SHA).
+
 Multi-system observability and operations stack: Prometheus, Grafana, Loki,
 Tempo, OpenTelemetry Collector, SonarQube, Homer, Kustomize helpers and k6.
 
