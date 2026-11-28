@@ -32,8 +32,8 @@ class IncidentRunbookTest(unittest.TestCase):
         self.assertNotIn("drill completed", text.lower())
         self.assertNotIn("team trained", text.lower())
         self.assertIn("INCIDENT-RUNBOOK.md", OPERATION.read_text(encoding="utf-8"))
-        self.assertTrue((REPO / "infra" / "scripts" / "check-infra.sh").is_file())
-        self.assertTrue((REPO / "infra" / "scripts" / "verify-signals.sh").is_file())
+        self.assertTrue((INFRA / "scripts" / "check-infra.sh").is_file())
+        self.assertTrue((INFRA / "scripts" / "verify-signals.sh").is_file())
 
 
 if __name__ == "__main__":
