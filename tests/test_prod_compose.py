@@ -4,8 +4,8 @@ Guards issue #1044 (CU78 + CU75): production docker-compose must exist with
 no pgAdmin, reverse-proxy-only host ports, ENVIRONMENT=production, required
 secrets via ${VAR:?}, least-privilege backend env, and Flyway baseline off.
 
-Plain stdlib unittest + PyYAML, consistent with infra/tests/test_infra_prometheus_hardening.py.
-Run with: python3 infra/tests/test_prod_compose.py
+Plain stdlib unittest + PyYAML, consistent with tests/test_infra_prometheus_hardening.py.
+Run with: python3 tests/test_prod_compose.py
 """
 import json
 import os
@@ -84,7 +84,10 @@ def collect_string_values(node, out=None):
     return out
 
 
-@unittest.skipUnless(ADOPTER_CHECKOUT, "production compose lives in the adopter repository")
+@unittest.skipUnless(
+    ADOPTER_CHECKOUT and os.path.isfile(PROD_COMPOSE_FILE),
+    "requires adopter docker-compose.prod.yml",
+)
 class ProductionComposeTest(unittest.TestCase):
     """Production compose invariants for issue #1044."""
 
@@ -224,6 +227,10 @@ class ProductionComposeTest(unittest.TestCase):
             self.assertRegex(tag, semver)
             self.assertEqual(tag, product_version)
 
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(DEPLOYMENT_GUIDE),
+        "requires adopter docs/200-architecture/209-deployment/README.md",
+    )
     def test_deployment_guide_documents_prod_compose(self):
         self.assertTrue(os.path.isfile(DEPLOYMENT_GUIDE), f"missing {DEPLOYMENT_GUIDE}")
         with open(DEPLOYMENT_GUIDE, encoding="utf-8") as f:

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Guards against issue #674: the Prometheus container in infra/observability/docker-compose.yml
+Guards against issue #674: the Prometheus container in observability/docker-compose.yml
 ran as `user: root` with the host's `/var/run/docker.sock` bind-mounted in,
 even though prometheus.yml only ever scrapes static targets (no
 docker_sd_configs) — so the socket access served no purpose and just gave
 any RCE inside the container a path to full host compromise.
 
 Plain stdlib unittest, consistent with this project's other one-off CI/config
-validation scripts (see workspace/tests/test_report_job_needs_dependencies.py).
-Run with: python3 infra/tests/test_infra_prometheus_hardening.py
+validation scripts.
+Run with: python3 tests/test_infra_prometheus_hardening.py
 """
 import os
 import unittest

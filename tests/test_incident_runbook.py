@@ -13,7 +13,7 @@ OPERATION = INFRA / "docs" / "OPERATION.md"
 
 class IncidentRunbookTest(unittest.TestCase):
     def test_runbook_uses_real_commands_and_does_not_claim_a_drill(self) -> None:
-        self.assertTrue(RUNBOOK.is_file(), "infra/docs/INCIDENT-RUNBOOK.md is missing")
+        self.assertTrue(RUNBOOK.is_file(), "docs/INCIDENT-RUNBOOK.md is missing")
         text = RUNBOOK.read_text(encoding="utf-8")
         for required in (
             "bash scripts/check-infra.sh",

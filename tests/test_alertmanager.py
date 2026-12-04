@@ -4,7 +4,7 @@ Guards Alertmanager and the alert catalogue (issue #1465, CU77).
 Spec: docs/openspec/changes/feat-1465-alertmanager/.
 
 Rules and routing are validated with the real promtool/amtool when Docker is available.
-Run with: python3 infra/tests/test_alertmanager.py
+Run with: python3 tests/test_alertmanager.py
 """
 import os
 import shutil

@@ -4,8 +4,8 @@ Guards issue #1666 (CU77): the repository's Prometheus scrape configuration and 
 against a live backend, without Docker.
 
 Skips unless a `prometheus` binary and a backend answering on localhost:8080 exist (start the
-stack with `bash workspace/stack/native.sh up`, the binary comes from the cloud toolchain hook).
-Run with: python3 infra/tests/test_prometheus_live.py
+stack with `bash "${NOTAIRE_APP_ROOT}/workspace/stack/native.sh" up`, the binary comes from the cloud toolchain hook).
+Run with: python3 tests/test_prometheus_live.py
 """
 import glob
 import json
@@ -82,7 +82,9 @@ class PrometheusLiveTest(unittest.TestCase):
         if not binary:
             raise unittest.SkipTest("no prometheus binary on PATH")
         if not backend_is_up():
-            raise unittest.SkipTest("no backend on localhost:8080 (bash workspace/stack/native.sh up)")
+            raise unittest.SkipTest(
+                'no backend on localhost:8080 (bash "${NOTAIRE_APP_ROOT}/workspace/stack/native.sh" up)'
+            )
         cls.workdir = tempfile.mkdtemp(prefix="prom-live-")
         with open(os.path.join(PROMETHEUS_DIR, "prometheus.yml"), encoding="utf-8") as handle:
             config = handle.read()

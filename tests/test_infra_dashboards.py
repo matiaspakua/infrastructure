@@ -3,7 +3,7 @@
 Guards the drill-down dashboards and the scrape targets behind them (issue #1467, CU77).
 Spec: docs/openspec/changes/feat-1467-infra-dashboards/.
 
-Run with: python3 infra/tests/test_infra_dashboards.py
+Run with: python3 tests/test_infra_dashboards.py
 """
 import json
 import os

@@ -4,7 +4,7 @@ Validates the k6 load-test suite and its CI wiring (issues #594, #1047).
 
 Plain stdlib unittest, consistent with this project's other one-off CI/config
 validation scripts (see testing/tests/test_generate_e2e_coverage_report.py).
-Run with: python3 infra/tests/test_performance_test_assets.py
+Run with: python3 tests/test_performance_test_assets.py
 """
 import os
 import re
@@ -82,7 +82,10 @@ class K6LoadTestScriptTest(unittest.TestCase):
         self.assertIn("summary.json", self.script)
 
 
-@unittest.skipUnless(ADOPTER_CHECKOUT, "performance workflow lives in the adopter repository")
+@unittest.skipUnless(
+    ADOPTER_CHECKOUT and os.path.isfile(WORKFLOW_PATH),
+    "requires adopter .github/workflows/performance-test.yml",
+)
 class PerformanceTestWorkflowTest(unittest.TestCase):
 
     @classmethod

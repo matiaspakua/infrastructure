@@ -2,11 +2,11 @@
 """
 Guards #2487 / CU78: the public ingress forwards only the actuator health endpoints.
 
-infra/deploy/kustomize/base/nginx.conf is the single proxy config: docker-compose.prod.yml mounts it and the
+deploy/kustomize/base/nginx.conf is the single proxy config: the adopter's docker-compose.prod.yml mounts it and the
 Kustomize base renders it into a ConfigMap. Prometheus and the probes reach the backend on the private network,
 so nothing outside needs threaddump, loggers, mappings, metrics or prometheus.
 
-Run with: python3 infra/tests/test_ingress_actuator.py
+Run with: python3 tests/test_ingress_actuator.py
 """
 import re
 import unittest

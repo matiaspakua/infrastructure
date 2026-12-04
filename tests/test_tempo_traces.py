@@ -3,7 +3,7 @@
 Guards distributed tracing: Tempo, collector traces pipeline, OTel tracer in the backend
 (issue #1464, CU77). Spec: docs/openspec/changes/feat-1464-tempo-traces/.
 
-Run with: python3 infra/tests/test_tempo_traces.py
+Run with: python3 tests/test_tempo_traces.py
 """
 import os
 import unittest
@@ -15,6 +15,7 @@ REPO_ROOT = str(REPO_ROOT)
 INFRA = str(INFRA)
 
 OBS = os.path.join(INFRA, "observability")
+BACKEND_POM = os.path.join(REPO_ROOT, "backend-api", "pom.xml")
 
 
 def load_yaml(*parts):
@@ -38,7 +39,9 @@ class TracingTest(unittest.TestCase):
         exporter = pipeline["exporters"][0]
         self.assertIn("tempo:4317", config["exporters"][exporter]["endpoint"])
 
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "backend sources live in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(BACKEND_POM), "requires adopter backend-api/pom.xml"
+    )
     def test_backend_uses_otel_tracer(self):
         pom = read("backend-api", "pom.xml")
         self.assertIn("spring-boot-starter-opentelemetry", pom)

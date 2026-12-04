@@ -3,7 +3,7 @@
 Guards that Homer lists every compose service and every Grafana dashboard (issue #1468, CU77).
 Spec: docs/openspec/changes/feat-1468-homer-all-services/.
 
-Run with: python3 infra/tests/test_homer_hub.py
+Run with: python3 tests/test_homer_hub.py
 """
 import json
 import os

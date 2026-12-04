@@ -55,7 +55,11 @@ class ComposeSecretsTest(unittest.TestCase):
 
 class ExampleEnvTest(unittest.TestCase):
     def test_templates_ship_a_placeholder(self):
-        for template in (REPO_ROOT / ".env.example", INFRA / ".env.example"):
+        templates = [INFRA / ".env.example"]
+        adopter_template = REPO_ROOT / ".env.example"
+        if REPO_ROOT != INFRA and adopter_template.is_file():
+            templates.append(adopter_template)
+        for template in templates:
             with self.subTest(template=template.name):
                 self.assertTrue(env_value(template, "ACTUATOR_PASSWORD").startswith("change-me"))
 

@@ -13,7 +13,7 @@ Asserts:
 - deployment docs mention the Kustomize path
 
 Requires `kustomize` on PATH (or KUSTOMIZE=/path/to/kustomize).
-Run with: python3 infra/tests/test_staging_kustomize.py
+Run with: python3 tests/test_staging_kustomize.py
 """
 from __future__ import annotations
 
@@ -307,7 +307,10 @@ class StagingKustomizeTest(unittest.TestCase):
             f"SPRING_FLYWAY_BASELINE_ON_MIGRATE must be absent or false, got: {value}",
         )
 
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "release-please manifest lives in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(os.path.join(REPO_ROOT, ".release-please-manifest.json")),
+        "requires adopter .release-please-manifest.json",
+    )
     def test_staging_uses_ghcr_image_tags(self):
         docs = kustomize_build(STAGING_DIR)
         images = {}
@@ -356,7 +359,11 @@ class StagingKustomizeTest(unittest.TestCase):
         joined = "\n".join(collect_strings(docs)).lower()
         self.assertNotIn("pgadmin", joined)
 
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "deployment docs live in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(DEPLOYMENT_GUIDE) and os.path.isfile(DEPLOYMENT_PLAN),
+        "requires adopter docs/200-architecture/209-deployment/README.md and "
+        "docs/300-development/DEPLOYMENT-PLAN.md",
+    )
     def test_deployment_docs_mention_kustomize(self):
         self.assertTrue(os.path.isfile(DEPLOYMENT_GUIDE), f"missing {DEPLOYMENT_GUIDE}")
         with open(DEPLOYMENT_GUIDE, encoding="utf-8") as f:

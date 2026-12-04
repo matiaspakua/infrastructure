@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,9 +20,33 @@ COMMON = ROOT / "scripts" / "common.sh"
 
 class SystemDescriptorTest(unittest.TestCase):
     def test_system_descriptor_follows_app_root(self) -> None:
-        common = COMMON.read_text(encoding="utf-8")
-        self.assertIn('"$NOTAIRE_APP_ROOT/ops/system.yaml"', common)
-        self.assertIn('"$INFRA_DIR/systems/fixtures/example.yaml"', common)
+        with tempfile.TemporaryDirectory() as tmp:
+            app_root = Path(tmp) / "notaire"
+            isolated_infra = app_root / "infra"
+            common = isolated_infra / "scripts" / "common.sh"
+            common.parent.mkdir(parents=True)
+            shutil.copy2(COMMON, common)
+            descriptor = app_root / "ops" / "system.yaml"
+            descriptor.parent.mkdir()
+            descriptor.write_text("system: {}\n", encoding="utf-8")
+            env = os.environ.copy()
+            env["NOTAIRE_APP_ROOT"] = str(app_root)
+            env.pop("SYSTEM_DESCRIPTOR", None)
+            script = (
+                'dirname() { printf "%s\\n" "${1%/*}"; }; '
+                "python3() { return 1; }; "
+                '. "$1"; '
+                'printf "%s\\n%s\\n" "$NOTAIRE_APP_ROOT" "$SYSTEM_DESCRIPTOR"'
+            )
+            proc = subprocess.run(
+                ["bash", "-c", script, "bash", str(common)],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(f"{app_root}\n{descriptor}\n", proc.stdout)
 
     def test_schema_and_fixture_exist(self) -> None:
         self.assertTrue(SCHEMA.is_file())

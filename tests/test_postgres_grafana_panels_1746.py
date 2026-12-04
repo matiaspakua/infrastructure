@@ -88,7 +88,10 @@ class ExtendQueryNamingTest(unittest.TestCase):
 
 
 class ExporterSelectGrantsTest(unittest.TestCase):
-    @unittest.skipUnless(APP_ROOT, "requires adopter backend-api/src/main/resources/db/migration")
+    @unittest.skipUnless(
+        APP_ROOT and os.path.isdir(MIGRATIONS),
+        "requires adopter backend-api/src/main/resources/db/migration",
+    )
     def test_flyway_grants_exporter_select_on_business_tables(self):
         grants = [
             name

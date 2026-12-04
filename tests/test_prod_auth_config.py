@@ -5,7 +5,7 @@ Guards #2488 / CU78: every production deployment passes the MFA key, the MFA pol
 MFA shipped under #1640 (ADR-032) but only docker-compose.yml wired it. Without the key TOTP enrolment fails, and
 without COOKIE_SECURE the httpOnly JWT cookie is sent without Secure.
 
-Run with: python3 infra/tests/test_prod_auth_config.py
+Run with: python3 tests/test_prod_auth_config.py
 """
 import unittest
 from pathlib import Path
@@ -29,7 +29,9 @@ def kustomize_backend_env() -> dict:
     return {item["name"]: item for item in container["env"]}
 
 
-@unittest.skipUnless(ADOPTER_CHECKOUT, "production compose lives in the adopter repository")
+@unittest.skipUnless(
+    ADOPTER_CHECKOUT and PROD.is_file(), "requires adopter docker-compose.prod.yml"
+)
 class ProductionComposeAuthTest(unittest.TestCase):
     def test_mfa_key_is_required(self):
         value = str(prod_backend_env().get("NOTAIRE_MFA_ENCRYPTION_KEY", ""))

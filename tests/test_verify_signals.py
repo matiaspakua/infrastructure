@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Unit tests for infra/scripts/verify_signals.py (issue #1469, CU77).
+Unit tests for scripts/verify_signals.py (issue #1469, CU77).
 Spec: docs/openspec/changes/feat-1469-infra-e2e-validation/.
 
 The HTTP layer is injected, so no stack is needed.
-Run with: python3 infra/tests/test_verify_signals.py
+Run with: python3 tests/test_verify_signals.py
 """
 import importlib.util
 import os

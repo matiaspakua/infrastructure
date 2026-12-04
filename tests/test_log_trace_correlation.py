@@ -3,7 +3,7 @@
 Guards log-to-trace navigation: Loki derived field to Tempo (issue #1463, CU77).
 Spec: docs/openspec/changes/feat-1463-log-trace-correlation/.
 
-Run with: python3 infra/tests/test_log_trace_correlation.py
+Run with: python3 tests/test_log_trace_correlation.py
 """
 import os
 import re

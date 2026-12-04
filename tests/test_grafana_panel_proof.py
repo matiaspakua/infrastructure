@@ -30,7 +30,7 @@ def load_inventory():
     scripts = os.path.join(INFRA, "scripts")
     if scripts not in sys.path:
         sys.path.insert(0, scripts)
-    import grafana_panel_inventory  # noqa: WPS433 — offline load from infra/scripts
+    import grafana_panel_inventory  # noqa: WPS433 — offline load from scripts
 
     return grafana_panel_inventory
 

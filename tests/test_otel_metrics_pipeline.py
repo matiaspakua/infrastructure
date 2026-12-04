@@ -4,7 +4,7 @@ Guards the metrics pipeline: OTel collector, backend OTLP export, frontend metri
 cAdvisor and node-exporter (issue #1462, CU77).
 Spec: docs/openspec/changes/feat-1462-otel-metrics-exporters/.
 
-Run with: python3 infra/tests/test_otel_metrics_pipeline.py
+Run with: python3 tests/test_otel_metrics_pipeline.py
 """
 import os
 import unittest
@@ -49,7 +49,18 @@ class MetricsPipelineTest(unittest.TestCase):
         self.assertIn("metrics", config["service"]["pipelines"])
         self.assertIn("otel-collector", jobs_by_service())
 
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "backend/frontend sources live in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT
+        and all(
+            os.path.isfile(os.path.join(REPO_ROOT, *parts))
+            for parts in (
+                ("backend-api", "pom.xml"),
+                ("backend-api", "src", "main", "resources", "application.properties"),
+                ("docker-compose.yml",),
+            )
+        ),
+        "requires adopter backend-api/pom.xml, application.properties, and docker-compose.yml",
+    )
     def test_backend_exports_otlp_and_keeps_actuator(self):
         pom = read("backend-api", "pom.xml")
         self.assertIn("micrometer-registry-otlp", pom)
@@ -65,7 +76,10 @@ class MetricsPipelineTest(unittest.TestCase):
         job, static = jobs_by_service()["frontend-metrics"]
         self.assertEqual("/api/metrics", job["metrics_path"])
 
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "frontend package.json lives in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(os.path.join(REPO_ROOT, "frontend", "package.json")),
+        "requires adopter frontend/package.json",
+    )
     def test_frontend_uses_prom_client(self):
         self.assertIn("prom-client", read("frontend", "package.json"))
 

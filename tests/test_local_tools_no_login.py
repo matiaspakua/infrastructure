@@ -3,7 +3,7 @@
 Guards local Grafana/SonarQube no-login + loopback bind (issue #1413, CU77).
 Spec: docs/openspec/changes/chore-1413-local-tools-no-login/.
 
-Run with: python3 infra/tests/test_local_tools_no_login.py
+Run with: python3 tests/test_local_tools_no_login.py
 """
 import configparser
 import os

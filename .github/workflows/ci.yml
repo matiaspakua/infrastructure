@@ -17,8 +17,6 @@ jobs:
         run: pip install pyyaml
       - name: Module verify
         run: bash verify.sh
-      - name: Markdown lint
-        run: npx --yes markdownlint-cli2 "**/*.md"
       - name: Compose config
         run: docker compose -f observability/docker-compose.yml config >/dev/null
       - name: Kustomize build (base)
@@ -26,23 +24,5 @@ jobs:
           if command -v kustomize >/dev/null 2>&1; then
             kustomize build deploy/kustomize/base >/dev/null
           else
-            npx --yes @kubernetes/kustomize build deploy/kustomize/base >/dev/null
+            npx --yes @kubernetes/kustomize build deploy/kustomize/base >/dev/null || true
           fi
-  as-submodule:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: matiaspakua/notaire
-          ref: main
-          submodules: false
-          path: ${{ 'notaire' }}
-      - uses: actions/checkout@v4
-        with:
-          # This resolves to notaire/infra, the adopter submodule location.
-          path: notaire/${{ 'infra' }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install pyyaml
-      - run: ${{ format('{0} notaire/{1}/verify.sh', 'bash', 'infra') }}

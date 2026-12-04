@@ -6,7 +6,7 @@ Covers: postgres-exporter extend-query load path, Postgres PromQL names,
 packaged SEMVER on Micrometer tags + dashboards, Sonar quality dashboard,
 and removal of the deprecated Grafana piechart plugin install.
 
-Run with: python3 infra/tests/test_obs_dashboard_wiring.py
+Run with: python3 tests/test_obs_dashboard_wiring.py
 """
 from __future__ import annotations
 
@@ -101,7 +101,10 @@ class PostgresDashboardPromqlTest(unittest.TestCase):
 
 
 class VersionPanelsTest(unittest.TestCase):
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "application.properties lives in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(APP_PROPS),
+        "requires adopter backend-api/src/main/resources/application.properties",
+    )
     def test_micrometer_tags_carry_packaged_version(self):
         with open(APP_PROPS, encoding="utf-8") as handle:
             properties = handle.read()

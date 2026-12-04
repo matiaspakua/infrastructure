@@ -17,7 +17,11 @@ class AgentsContractTest(unittest.TestCase):
         for required in ("CONSTITUTION.md", "AGENTS.md", "bash verify.sh", "NOTAIRE_APP_ROOT", "SYSTEM_DESCRIPTOR"):
             self.assertIn(required, agents)
 
-    @unittest.skipUnless(os.environ.get("NOTAIRE_APP_ROOT"), "requires adopter AGENTS.md")
+    @unittest.skipUnless(
+        os.environ.get("NOTAIRE_APP_ROOT")
+        and (Path(os.environ["NOTAIRE_APP_ROOT"]) / "AGENTS.md").is_file(),
+        "requires adopter AGENTS.md",
+    )
     def test_agents_pin_matches_adopter(self):
         adopter_agents = Path(os.environ["NOTAIRE_APP_ROOT"]) / "AGENTS.md"
         self.assertTrue(adopter_agents.is_file())

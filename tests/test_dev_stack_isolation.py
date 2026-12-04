@@ -3,8 +3,8 @@
 Guards issue #1186 (CU76): the dev compose stack takes container names and host
 ports from overridable variables whose defaults equal the historical values.
 
-Plain stdlib unittest + PyYAML, consistent with infra/tests/test_prod_compose.py.
-Run with: python3 infra/tests/test_dev_stack_isolation.py
+Plain stdlib unittest + PyYAML, consistent with tests/test_prod_compose.py.
+Run with: python3 tests/test_dev_stack_isolation.py
 """
 import json
 import os
@@ -64,7 +64,9 @@ def published_to_target(service):
     return {(int(p["published"]), int(p["target"])) for p in service.get("ports", [])}
 
 
-@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
+@unittest.skipUnless(
+    ADOPTER_CHECKOUT and COMPOSE_FILE.is_file(), "requires adopter docker-compose.yml"
+)
 class ComposeParametrisationTest(unittest.TestCase):
     def test_container_names_are_overridable_with_current_default(self):
         services = raw_services()
@@ -82,7 +84,10 @@ class ComposeParametrisationTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("docker"), "docker not installed")
-@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
+@unittest.skipUnless(
+    ADOPTER_CHECKOUT and COMPOSE_FILE.is_file() and ENV_EXAMPLE.is_file(),
+    "requires adopter docker-compose.yml and .env.example",
+)
 class RenderedConfigTest(unittest.TestCase):
     def test_defaults_render_the_historical_names_and_ports(self):
         services = rendered_config({})
@@ -99,7 +104,9 @@ class RenderedConfigTest(unittest.TestCase):
             )
 
 
-@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
+@unittest.skipUnless(
+    ADOPTER_CHECKOUT and START_SCRIPT.is_file(), "requires adopter workspace/stack/start.sh"
+)
 class StartScriptTest(unittest.TestCase):
     def test_start_script_follows_the_configured_ports(self):
         text = START_SCRIPT.read_text(encoding="utf-8")
@@ -128,7 +135,9 @@ class StartScriptTest(unittest.TestCase):
         self.assertIn("export TZ", text)
 
 
-@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
+@unittest.skipUnless(
+    ADOPTER_CHECKOUT and COMPOSE_FILE.is_file(), "requires adopter docker-compose.yml"
+)
 class ComposeTimezoneTest(unittest.TestCase):
     def test_postgres_backend_frontend_receive_tz(self):
         services = raw_services()
@@ -137,7 +146,10 @@ class ComposeTimezoneTest(unittest.TestCase):
             self.assertEqual("${TZ:-UTC}", env.get("TZ"), name)
 
 
-@unittest.skipUnless(ADOPTER_CHECKOUT, "dev compose lives in the adopter repository")
+@unittest.skipUnless(
+    ADOPTER_CHECKOUT and ENV_EXAMPLE.is_file() and DEPLOYMENT_GUIDE.is_file(),
+    "requires adopter .env.example and docs/200-architecture/209-deployment/README.md",
+)
 class DocumentationTest(unittest.TestCase):
     def test_env_example_lists_every_override_key(self):
         declared = ENV_EXAMPLE.read_text(encoding="utf-8")

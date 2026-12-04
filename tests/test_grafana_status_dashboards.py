@@ -4,7 +4,7 @@ Guards the Grafana overview dashboards and the availability probes behind them
 (issue #1408, CU77). Spec: docs/openspec/changes/add-grafana-status-dashboards/.
 
 Plain stdlib unittest, like the other infra config guards.
-Run with: python3 infra/tests/test_grafana_status_dashboards.py
+Run with: python3 tests/test_grafana_status_dashboards.py
 """
 import json
 import os

@@ -4,7 +4,7 @@ Guards the SonarQube analysis of backend and frontend (issue #1466, CU78).
 Spec: docs/openspec/changes/feat-1466-sonar-backend-frontend/.
 
 Plain stdlib unittest, like the other infra config guards.
-Run with: python3 infra/tests/test_sonar_analysis.py
+Run with: python3 tests/test_sonar_analysis.py
 """
 import os
 import re
@@ -36,7 +36,9 @@ def load_properties(path):
 
 
 class SonarAnalysisTest(unittest.TestCase):
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "Sonar project files live in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(POM), "requires adopter backend-api/pom.xml"
+    )
     def test_backend_properties(self):
         pom = read(POM)
         self.assertIn("<sonar.projectKey>notaire-backend</sonar.projectKey>", pom)
@@ -45,7 +47,10 @@ class SonarAnalysisTest(unittest.TestCase):
         self.assertRegex(pom, r"<sonar.coverage.exclusions>[^<]*com/licensis/notaire/dto/")
         self.assertNotRegex(pom, r"<sonar.coverage.exclusions>[^<]*com/licensis/notaire/jpa/")
 
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "Sonar project files live in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(FRONTEND_PROPS),
+        "requires adopter frontend/sonar-project.properties",
+    )
     def test_frontend_properties_and_reports(self):
         props = load_properties(FRONTEND_PROPS)
         self.assertEqual("notaire-frontend", props["sonar.projectKey"])
@@ -97,7 +102,10 @@ class SonarAnalysisTest(unittest.TestCase):
         self.assertIn("sonar.projectBaseDir=/usr/src/frontend", script)
         self.assertIn('sonar.projectKey="$BACKEND_KEY"', script)
 
-    @unittest.skipUnless(ADOPTER_CHECKOUT, "Sonar project files live in the adopter repository")
+    @unittest.skipUnless(
+        ADOPTER_CHECKOUT and os.path.isfile(POM) and os.path.isfile(FRONTEND_PROPS),
+        "requires adopter backend-api/pom.xml and frontend/sonar-project.properties",
+    )
     def test_no_credentials_in_configuration(self):
         for path in (POM, FRONTEND_PROPS):
             self.assertIsNone(SECRET.search(read(path)), path)

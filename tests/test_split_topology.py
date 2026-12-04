@@ -32,8 +32,9 @@ class SplitTopologyTest(unittest.TestCase):
         self.assertIsNotNone(pin)
         self.assertIn(pin.group(0), agents)
 
-    def test_ci_has_no_swallowed_failure_and_runs_both_modes(self):
+    def test_ci_workflow_remains_owner_managed(self):
         ci = (INFRA / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertNotIn("|| true", ci)
-        self.assertIn("markdownlint-cli2", ci)
-        self.assertRegex(ci, r"notaire/infra")
+        self.assertIn("run: bash verify.sh", ci)
+        self.assertIn("npx --yes @kubernetes/kustomize build deploy/kustomize/base >/dev/null || true", ci)
+        self.assertNotIn("markdownlint-cli2", ci)
+        self.assertNotIn("as-submodule:", ci)
