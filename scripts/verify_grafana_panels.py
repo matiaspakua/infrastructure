@@ -4,8 +4,8 @@
 Queries Prometheus for the same PromQL the panels use (what Grafana renders) and
 checks Grafana HTTP API that each dashboard UID is provisioned.
 
-    python3 infra/scripts/verify_grafana_panels.py
-    bash infra/scripts/verify-signals.sh --with-grafana-panels
+    python3 scripts/verify_grafana_panels.py
+    bash scripts/verify-signals.sh --with-grafana-panels
 
 Exit non-zero on any FAIL. Optional checks may SKIP.
 """

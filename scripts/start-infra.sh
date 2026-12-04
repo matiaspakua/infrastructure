@@ -1,11 +1,11 @@
 #!/bin/bash
 
 # Notaire Infrastructure Startup Script
-# Brings up the Observability + SonarQube stack (infra/observability/docker-compose.yml) and
+# Brings up the Observability + SonarQube stack (observability/docker-compose.yml) and
 # connects it to the already-running Notaire application network.
 #
 # Reads ALL credentials from a single git-ignored env file (see common.sh for
-# the lookup order; template: infra/.env.example).
+# the lookup order; template: .env.example).
 
 set -e
 
@@ -34,7 +34,7 @@ fi
 
 # Ensure a local .env exists (create from example on first run)
 if [ ! -f "$ENV_FILE" ]; then
-    echo -e "${YELLOW}No env file found — creating $ENV_FILE from infra/.env.example${NC}"
+    echo -e "${YELLOW}No env file found — creating $ENV_FILE from .env.example${NC}"
     cp "$INFRA_DIR/.env.example" "$ENV_FILE"
 fi
 bash "$SCRIPT_DIR/ensure-actuator-credentials.sh" "$ENV_FILE"
@@ -47,7 +47,7 @@ echo -e "${BLUE}========================================${NC}\n"
 # be up first so that network exists.
 if ! docker network inspect "$APP_NETWORK" &> /dev/null; then
     echo -e "${RED}✗ Application network '$APP_NETWORK' not found.${NC}"
-    echo -e "  Start the application first: ${YELLOW}bash workspace/stack/start.sh${NC}"
+    echo -e "  Start the application first: ${YELLOW}bash \"\${NOTAIRE_APP_ROOT}/workspace/stack/start.sh\"${NC}"
     exit 1
 fi
 

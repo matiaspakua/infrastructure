@@ -1,15 +1,15 @@
 # What the infrastructure defines
 
-The contents of `infra/` and how they fit the Notaire system.
+The contents of this repository and how they fit the Notaire system.
 Architecture rationale lives in the project documentation
-([SAD](../../docs/200-architecture/201-SAD/sad.md),
-[ADR-016](../../docs/200-architecture/202-ADR/ADR-016-observability-stack.md));
+([SAD](https://github.com/matiaspakua/notaire/blob/main/docs/200-architecture/201-SAD/sad.md),
+[ADR-016](https://github.com/matiaspakua/notaire/blob/main/docs/200-architecture/202-ADR/ADR-016-observability-stack.md));
 this page describes what is defined here.
 
 ## Layout
 
 ```text
-infra/
+./
   README.md  .env.example
   observability/   docker-compose.yml + prometheus/ grafana/ loki/ dashboard/
   deploy/
@@ -30,7 +30,7 @@ infra/
 | Loki + Promtail | structured JSON log storage and Docker log shipping | 3100 |
 | PostgreSQL exporter | database metrics for Prometheus | 9187 |
 | SonarQube CE (+ own database) | static analysis of backend and frontend, quality gate "Notaire way" | 9000 |
-| Homer | landing page linking every service and dashboard, in five groups (application, security and quality, observability, collectors and exporters, dashboards); `infra/tests/test_homer_hub.py` fails when a compose service or provisioned dashboard is missing. Services without a browsable port link to the Grafana view that shows their health | 8888 |
+| Homer | landing page linking every service and dashboard, in five groups (application, security and quality, observability, collectors and exporters, dashboards); the Homer guard fails when a compose service or provisioned dashboard is missing. Services without a browsable port link to the Grafana view that shows their health | 8888 |
 | Security reports | nginx serving `reports/security` (case catalog HTML and JSON) | 8890 |
 
 Jenkins, Nexus and Dependency-Track were removed in 2026-06: not wired to the
@@ -78,7 +78,7 @@ The backend writes structured JSON to stdout only and never keeps log files.
 Promtail discovers the Docker containers, parses the JSON envelope and pushes it
 to Loki; query `{container_name="notary-backend"}` in Grafana. A backend started
 directly on the host (`mvn spring-boot:run`) logs to the terminal only and is not
-shipped; use `bash workspace/stack/start.sh` for centralized logs.
+shipped; use `bash "${NOTAIRE_APP_ROOT}/workspace/stack/start.sh"` for centralized logs.
 
 ### Alert rules (`prometheus/alert-rules.yml`)
 
@@ -110,15 +110,14 @@ CU74 thresholds (p95 < 2 s, < 1% failures). It runs weekly and on demand via
 
 ## Coupling with the application
 
-`infra/` is self-contained except for these seams, which a repository split must
-replace:
+This repository is self-contained except for declared adopter seams:
 
 | Seam | Today | After a split |
 |------|-------|---------------|
 | Docker network | stack joins `notaire_notary-network` and scrapes `notary-backend`, `notary-postgres` by name | unchanged; the application must publish that network |
-| Reverse-proxy config | root `docker-compose.prod.yml` mounts `infra/deploy/kustomize/base/nginx.conf` | publish a proxy image, or have the application repository vendor the file |
-| Env fallback | scripts fall back to the application's root `.env` | drop the fallback; use `infra/.env` |
-| Sonar analysis | `run-sonar.sh` runs Maven in the application checkout | set `NOTAIRE_APP_DIR` |
+| Reverse-proxy config | adopter compose may mount `deploy/kustomize/base/nginx.conf` | publish a proxy image, or have the application repository vendor the file |
+| Environment | scripts use this repository's `.env` | set `INFRA_ENV_FILE` when needed |
+| Sonar analysis | `run-sonar.sh` runs Maven in the application checkout | set `NOTAIRE_APP_ROOT` |
 | Images | Kustomize pulls `ghcr.io/<owner>/notaire/{backend,frontend}` produced by the application CD | unchanged |
-| CI | `.github/workflows/performance-test.yml` references `infra/performance/k6` | move the workflow with the folder |
-| Docs links | `../../docs/...` links into project documentation | replace with absolute URLs |
+| CI | a reusable workflow calls `performance/k6` | pin the workflow revision |
+| Docs links | Notaire architecture docs are linked by URL | keep cross-repository links explicit |

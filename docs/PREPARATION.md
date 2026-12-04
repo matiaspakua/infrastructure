@@ -1,6 +1,6 @@
 # Preparing the infrastructure
 
-What you need before running anything in `infra/`. Next: [CONFIGURATION](CONFIGURATION.md)
+What you need before running anything in this repository. Next: [CONFIGURATION](CONFIGURATION.md)
 → [DEFINITION](DEFINITION.md) → [OPERATION](OPERATION.md).
 
 ## Prerequisites
@@ -22,7 +22,7 @@ The observability stack attaches to the application's Docker network
 `notary-postgres` by container name. Start the application before the infra:
 
 ```bash
-bash workspace/stack/start.sh            # from the application repository root
+bash "${NOTAIRE_APP_ROOT}/workspace/stack/start.sh"
 ```
 
 `start-infra.sh` checks the network and stops with guidance if it is missing.
@@ -31,11 +31,11 @@ Override the names with `NOTAIRE_APP_NETWORK` if your application uses another n
 ## 2. Environment file
 
 ```bash
-cp infra/.env.example infra/.env
+cp .env.example .env
 ```
 
-Lookup order (`scripts/common.sh`): `$INFRA_ENV_FILE` → `infra/.env` → the
-application's root `.env`. If none exists, `start-infra.sh` creates `infra/.env`
+Lookup order (`scripts/common.sh`): `$INFRA_ENV_FILE` → `.env`.
+If none exists, `start-infra.sh` creates `.env`
 from the template. Variables are documented in [CONFIGURATION](CONFIGURATION.md).
 
 ## 3. Free ports
@@ -52,5 +52,5 @@ from the template. Variables are documented in [CONFIGURATION](CONFIGURATION.md)
 ## 4. Where the application checkout lives
 
 `run-sonar.sh` analyses the application code. While `infra/` sits inside the
-application repository it finds it automatically (`..`); once split, point
-`NOTAIRE_APP_DIR` at the application checkout.
+application repository it detects the parent `ops/system.yaml`; otherwise point
+`NOTAIRE_APP_ROOT` at the application checkout.

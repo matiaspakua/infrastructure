@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Export and classify overall SonarQube vulnerability / high-severity issues (#1535).
 
-Usage (Sonar up locally, e.g. after bash infra/scripts/run-sonar.sh):
+Usage (Sonar up locally, e.g. after bash scripts/run-sonar.sh):
 
-    python3 infra/scripts/sonar-legacy-inventory.py
-    python3 infra/scripts/sonar-legacy-inventory.py --write
-    python3 infra/scripts/sonar-legacy-inventory.py --url http://localhost:9000 --write
+    python3 scripts/sonar-legacy-inventory.py
+    python3 scripts/sonar-legacy-inventory.py --write
+    python3 scripts/sonar-legacy-inventory.py --url http://localhost:9000 --write
 
 Credentials: SONAR_ADMIN_USER / SONAR_ADMIN_PASSWORD (defaults admin/admin),
 or SONAR_TOKEN as basic user with empty password.
@@ -154,8 +154,8 @@ def render_markdown(rows: list[dict[str, str]], source_note: str | None = None) 
         "Refresh (Sonar up):",
         "",
         "```bash",
-        "bash infra/scripts/run-sonar.sh",
-        "python3 infra/scripts/sonar-legacy-inventory.py --write",
+        "bash scripts/run-sonar.sh",
+        "python3 scripts/sonar-legacy-inventory.py --write",
         "```",
         "",
         "Classification values (English): `fix` | `false_positive` | `accepted_risk` | `defer_hexagon`.",

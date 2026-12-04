@@ -11,7 +11,7 @@
 #      Vitest lcov, ESLint report), waiting for each quality gate; exits non-zero if one fails.
 #
 # Credentials come from the infra env file (see common.sh for the lookup order).
-# The analysis targets the application checkout in $APP_DIR (NOTAIRE_APP_DIR).
+# The analysis targets the application checkout in $NOTAIRE_APP_ROOT.
 
 set -e
 
@@ -19,7 +19,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/common.sh"
 ENV_FILE="$(resolve_env_file)"
-APP_DIR="$(cd "$APP_DIR" && pwd)"
+if [ -z "${NOTAIRE_APP_ROOT:-}" ]; then
+    echo "NOTAIRE_APP_ROOT is required to analyze an application checkout" >&2
+    exit 2
+fi
+APP_DIR="$NOTAIRE_APP_ROOT"
 cd "$APP_DIR"
 
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; BLUE='\033[0;34m'; NC='\033[0m'

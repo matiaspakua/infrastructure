@@ -3,7 +3,7 @@
 
 Run after the Playwright suite (or any traffic) against the local stack:
 
-    python3 infra/scripts/verify_signals.py
+    python3 scripts/verify_signals.py
 
 Exit code is non-zero when a check FAILs; a check that needs credentials the environment does not
 provide is reported as SKIP. Data counts as present when it exists within the last 30 minutes.
@@ -121,7 +121,7 @@ def sonar_project(fetch, key):
     if status in (401, 403):
         return Result(name, "SKIP", "not authenticated (set SONAR_ADMIN_USER / SONAR_ADMIN_PASSWORD)")
     if status == 404:
-        return Result(name, "FAIL", "project not found: run infra/scripts/run-sonar.sh")
+        return Result(name, "FAIL", "project not found: run scripts/run-sonar.sh")
     return Result(name, "PASS" if status == 200 else "FAIL", f"HTTP {status}")
 
 

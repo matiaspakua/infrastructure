@@ -1,14 +1,14 @@
 # Operating the infrastructure
 
-Commands are run from the repository root while `infra/` is co-located.
+Commands are run from this repository root.
 Prerequisites: [PREPARATION](PREPARATION.md); variables: [CONFIGURATION](CONFIGURATION.md).
 
 ## Start and stop
 
 ```bash
-bash workspace/stack/start-all.sh               # application, then infra
-bash infra/scripts/start-infra.sh       # infra only (application must be up)
-docker compose -f infra/observability/docker-compose.yml --env-file infra/.env down   # stop
+bash "${NOTAIRE_APP_ROOT}/workspace/stack/start-all.sh" # application, then infrastructure
+bash scripts/start-infra.sh                       # infrastructure only (application must be up)
+docker compose -f observability/docker-compose.yml --env-file .env down # stop
 ```
 
 Open Homer at http://localhost:8888 for links to every service. Local Grafana
@@ -20,12 +20,12 @@ after pulling if an older volume still shows a login form.
 
 When health, Postgres or Grafana panels fail, follow
 [INCIDENT-RUNBOOK.md](INCIDENT-RUNBOOK.md). That page is the response for
-#288. It does not set an on-call rota.
+issue 288. It does not set an on-call rota.
 
 ## Health check
 
 ```bash
-bash infra/scripts/check-infra.sh
+bash scripts/check-infra.sh
 ```
 
 Checks Homer, SonarQube, Prometheus, Grafana, Loki, Promtail, the exporter and
@@ -47,18 +47,17 @@ present in Grafana and that their panel PromQL returns series (same queries the
 UI renders):
 
 ```bash
-python3 infra/scripts/verify_grafana_panels.py
+python3 scripts/verify_grafana_panels.py
 # or after signal checks:
-bash infra/scripts/verify-signals.sh --with-grafana-panels
+bash scripts/verify-signals.sh --with-grafana-panels
 # traffic + signals + panels:
-bash infra/scripts/verify-signals.sh --with-e2e --with-grafana-panels
+bash scripts/verify-signals.sh --with-e2e --with-grafana-panels
 ```
 
 Covers `notaire-status`, `notaire-postgres`, `notaire-backend`, and
 `notaire-quality`. Uses `GRAFANA_ADMIN_*` / Prometheus at `localhost:3001` /
 `9090` (override with `GRAFANA_URL` / `PROMETHEUS_URL`). Inventory lives in
-`infra/scripts/grafana_panel_inventory.py` (guarded by
-`infra/tests/test_grafana_panel_proof.py`).
+`scripts/grafana_panel_inventory.py` (guarded by the Grafana panel proof test).
 
 ## Dashboards and logs
 
@@ -85,20 +84,20 @@ Covers `notaire-status`, `notaire-postgres`, `notaire-backend`, and
 ### Loading provisioned dashboards
 
 Dashboards are Git-managed under
-`infra/observability/grafana/provisioning/dashboards/` and loaded automatically when
+`observability/grafana/provisioning/dashboards/` and loaded automatically when
 Grafana starts (`dashboard.yml` provider). There is no manual import step. After
 changing JSON on disk, recreate Grafana:
 
 ```bash
-docker compose -f infra/observability/docker-compose.yml --env-file infra/.env up -d --force-recreate grafana
+docker compose -f observability/docker-compose.yml --env-file .env up -d --force-recreate grafana
 ```
 
-Guards: `python3 infra/tests/test_obs_dashboard_wiring.py` (and `bash infra/verify.sh`).
+Guards: `python3 tests/test_obs_dashboard_wiring.py` (and `bash verify.sh`).
 
 ## Code quality (SonarQube)
 
 ```bash
-bash infra/scripts/run-sonar.sh
+bash scripts/run-sonar.sh
 ```
 
 Waits for SonarQube, handles the first-login password change, generates an
@@ -121,8 +120,8 @@ branch analysis.
 ## Verify that the infra does its job
 
 ```bash
-bash infra/scripts/verify-signals.sh              # check what the stack has recorded so far
-bash infra/scripts/verify-signals.sh --with-e2e   # run the Playwright suite first to generate traffic
+bash scripts/verify-signals.sh              # check what the stack has recorded so far
+bash scripts/verify-signals.sh --with-e2e   # run the Playwright suite first to generate traffic
 ```
 
 Prints PASS / FAIL / SKIP for: Prometheus targets up, Alertmanager wired, backend metrics by scrape and
@@ -135,14 +134,14 @@ projects and credentials are in the env file.
 ## Reports
 
 ```bash
-bash infra/scripts/generate-report.sh    # Markdown + HTML under infra/reports/ (git-ignored)
+bash scripts/generate-report.sh    # Markdown + HTML under reports/ (git-ignored)
 ```
 
 ## Load test
 
 ```bash
 k6 run -e BASE_URL=http://localhost:8080 -e ADMIN_USER=admin -e ADMIN_PASSWORD=admin \
-  infra/performance/k6/load-test.js
+  performance/k6/load-test.js
 ```
 
 ## Staging deployment (Kustomize)
@@ -152,7 +151,7 @@ Needs `kustomize` v5+ and a Kubernetes cluster (not provided here).
 1. Pin the GHCR SHA tags published by CD (replace `sha-PLACEHOLDER`):
 
    ```bash
-   cd infra/deploy/kustomize/overlays/staging
+   cd deploy/kustomize/overlays/staging
    kustomize edit set image \
      notaire-backend=ghcr.io/<owner>/notaire/backend:<git-sha> \
      notaire-frontend=ghcr.io/<owner>/notaire/frontend:<git-sha>
@@ -175,8 +174,8 @@ Needs `kustomize` v5+ and a Kubernetes cluster (not provided here).
 3. Render, validate and apply:
 
    ```bash
-   kustomize build infra/deploy/kustomize/overlays/staging | kubectl apply -f -
-   python3 infra/tests/test_staging_kustomize.py
+   kustomize build deploy/kustomize/overlays/staging | kubectl apply -f -
+   python3 tests/test_staging_kustomize.py
    ```
 
 4. Reach the app only through the reverse-proxy LoadBalancer. A published image
@@ -201,7 +200,7 @@ exporter credentials against Flyway V12, and the queries in
 `observability/prometheus/postgres_exporter.yml`.
 
 **"Application network not found"** — start the application first
-(`bash workspace/stack/start.sh`).
+(`bash "${NOTAIRE_APP_ROOT}/workspace/stack/start.sh"`).
 
 ### Constrained hosts and cloud sandboxes
 
@@ -225,6 +224,6 @@ directory of that name. Remove it before packaging.
 
 ## Rollback
 
-Observability: `docker compose ... down`, redeploy the previous revision of `infra/`
+Observability: `docker compose ... down`, redeploy the previous revision of this repository
 and start again; volumes persist. Staging: re-apply the previous overlay revision
-(`git checkout <rev> -- infra/deploy && kubectl apply -k ...`).
+(`git checkout <rev> -- deploy && kubectl apply -k ...`).

@@ -1,6 +1,6 @@
 # Infrastructure
 
-**Release pin:** `infra-v1.0.0` — Notaire consumes this tag (or the matching commit SHA).
+**Release pin:** `infra-v1.0.1` — Notaire consumes this tag (or the matching commit SHA).
 
 Multi-system observability and operations stack: Prometheus, Grafana, Loki,
 Tempo, OpenTelemetry Collector, SonarQube, Homer, Kustomize helpers and k6.
@@ -8,6 +8,15 @@ Tempo, OpenTelemetry Collector, SonarQube, Homer, Kustomize helpers and k6.
 Adopting applications (for example [Notaire](https://github.com/matiaspakua/notaire))
 consume this repository as a git submodule and **publish** a system descriptor
 plus runtime metrics, logs and traces. See [docs/SYSTEM-CONTRACT.md](docs/SYSTEM-CONTRACT.md).
+
+## Four repositories
+
+- **notaire** adopts this product at `infra/`, publishes `ops/system.yaml`, and
+  publishes the application metrics, logs, and traces.
+- **infrastructure** is this repository and provides the observability and
+  operations stack.
+- **notaire-security** is the security product, adopted by Notaire at `security/`.
+- **notaire-testing** provides reusable, SHA-pinned testing workflows.
 
 ## Guides
 
@@ -30,16 +39,15 @@ systems/         descriptor schema + example fixture
 docs/            guides + system contract
 ```
 
-## Quick start (adopter with submodule at `infra/`)
+## Quick start
 
 ```bash
-# 1) application compose creates the Docker network named in ops/system.yaml
-bash workspace/stack/start.sh
+# 1) start the application from ${NOTAIRE_APP_ROOT}; it creates the descriptor network
 # 2) once
-cp infra/.env.example infra/.env
+cp .env.example .env
 # 3) descriptor (Notaire: ops/system.yaml) + observability stack
-bash infra/scripts/start-infra.sh
-bash infra/scripts/check-infra.sh
+bash scripts/start-infra.sh
+bash scripts/check-infra.sh
 ```
 
 Open http://localhost:8888 (Homer).

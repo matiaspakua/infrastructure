@@ -1,7 +1,7 @@
 # Configuring the infrastructure
 
-Everything configurable, and where. Template: [`../.env.example`](../.env.example).
-**Never commit `infra/.env` or real credentials.**
+Everything configurable, and where. Template: [`.env.example`](../.env.example).
+**Never commit `.env` or real credentials.**
 
 ## Environment variables
 
@@ -24,7 +24,9 @@ shared or production use.
 |----------|---------|---------|
 | `INFRA_ENV_FILE` | none | explicit env file, highest precedence |
 | `NOTAIRE_APP_NETWORK` | `notaire_notary-network` | application Docker network to join |
-| `NOTAIRE_APP_DIR` | `..` (monorepo parent) | application checkout for `run-sonar.sh`; also the root `.env` fallback |
+| `NOTAIRE_APP_ROOT` | parent with `ops/system.yaml`, else unset | application checkout for `run-sonar.sh` and descriptor lookup |
+| `SYSTEM_DESCRIPTOR` | adopter descriptor, then fixture | explicit descriptor override |
+| `SECURITY_REPORTS_DIR` | `observability/generated/security-reports` | local security-report directory |
 
 ## Credentials and URLs (local defaults)
 
@@ -52,7 +54,7 @@ repository; see its `.env.example`.
 | `observability/grafana/provisioning/` | datasources and dashboards (auto-provisioned) |
 | `observability/loki/local-config.yaml`, `promtail-config.yaml` | log storage and shipping |
 | `observability/dashboard/config.yml` | Homer landing page links |
-| `infra/deploy/kustomize/base/nginx.conf` | the one reverse-proxy config (compose + Kubernetes) |
+| `deploy/kustomize/base/nginx.conf` | the one reverse-proxy config (compose + Kubernetes) |
 
 ## Known limitation
 
@@ -64,8 +66,8 @@ block too.
 
 Every `image:` in `observability/docker-compose.yml` is pinned to a minor version
 or digest — no `:latest`. Bump deliberately in a PR; policy in
-[ADR-017](../../docs/200-architecture/202-ADR/ADR-017-container-base-images.md),
-guard: `python3 security/tests/test_image_pins_and_dependabot.py`.
+[ADR-017](https://github.com/matiaspakua/notaire/blob/main/docs/200-architecture/202-ADR/ADR-017-container-base-images.md),
+guarded in [notaire-security](https://github.com/matiaspakua/notaire-security/blob/main/tests/test_image_pins_and_dependabot.py).
 
 ## Compose project name
 

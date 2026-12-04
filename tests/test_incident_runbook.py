@@ -16,9 +16,9 @@ class IncidentRunbookTest(unittest.TestCase):
         self.assertTrue(RUNBOOK.is_file(), "infra/docs/INCIDENT-RUNBOOK.md is missing")
         text = RUNBOOK.read_text(encoding="utf-8")
         for required in (
-            "bash infra/scripts/check-infra.sh",
+            "bash scripts/check-infra.sh",
             "curl http://localhost:8080/actuator/health",
-            "bash infra/scripts/verify-signals.sh --with-grafana-panels",
+            "bash scripts/verify-signals.sh --with-grafana-panels",
             "docker logs notary-backend",
             "docker logs notary-postgres",
             "## Scenarios",

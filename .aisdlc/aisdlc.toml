@@ -18,3 +18,8 @@ sections = ["Why", "What changes", "Acceptance scenarios", "Test plan", "Traceab
 name = "change record complete"
 stage = "plan"
 run = "aisdlc change check"
+
+[[gates]]
+name = "infrastructure verification"
+stage = "pre-push"
+run = "bash verify.sh"

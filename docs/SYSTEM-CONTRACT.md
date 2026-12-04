@@ -45,6 +45,6 @@ The application compose must create the Docker network named in
 
 1. Add this repository as a git submodule (Notaire: path `infra/`).
 2. Commit `ops/system.yaml` matching the running compose identity.
-3. Set `SYSTEM_DESCRIPTOR` (start scripts default to `../ops/system.yaml` when
-   present next to the submodule).
+3. Set `SYSTEM_DESCRIPTOR`, or set `NOTAIRE_APP_ROOT`; start scripts otherwise
+   detect a parent that publishes `ops/system.yaml`.
 4. Keep emitting OTLP/logs/metrics; do not embed secrets in the descriptor.

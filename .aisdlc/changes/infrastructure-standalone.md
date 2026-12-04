@@ -10,9 +10,9 @@ folder of a monorepo, and part of its own check suite never runs. Measured at th
 `a00954720ef8`, tagged `infra-v1.0.1`; notaire `f867dde6dccb`):
 
 - **Broken paths.** Run from notaire,
-  `python3 workspace/sdlc/check-broken-paths.py --repo infrastructure=../infrastructure --repo notaire-security=../notaire-security --repo notaire-testing=../notaire-testing`
+  the Notaire broken-path checker with its three sibling repositories
   exits 1 (`summary: 253 finding(s)`, 0.55 s). **19** of these findings are under `infrastructure/`:
-  - `MODULE.md:5`: `bash infra/verify.sh` and `bash workspace/sdlc/preflight.sh`.
+  - `MODULE.md:5`: stale monorepo verification commands.
   - `MODULE.md:25`: link `../workspace/modules.yaml`.
   - `deploy/kustomize/README.md:4`: link `../../docker-compose.prod.yml`.
   - `docs/CONFIGURATION.md:67`: link to notaire `ADR-017`. `docs/CONFIGURATION.md:68`:
@@ -106,7 +106,7 @@ Everything below is in `infrastructure` unless it says otherwise. No code moves 
    - The `|| true` goes from the Kustomize step.
    - A Markdown lint step is added (`npx --yes markdownlint-cli2 "**/*.md"`).
    - An `as-submodule` job is added. It checks out `matiaspakua/notaire` at `main` without submodules,
-     checks this commit out at `notaire/infra`, and runs `bash notaire/infra/verify.sh`.
+     checks this commit out at the adopter's infrastructure path and runs its verifier.
 6. **AI-SDLC profile.** `infrastructure/.aisdlc/aisdlc.toml` (new, minimal: a plan gate,
    `aisdlc change check`) and this record's copy in `infrastructure/.aisdlc/changes/`. The factory runs
    `aisdlc gate plan` in each repository of the line. notaire-security and notaire-testing get the same
@@ -123,7 +123,7 @@ under Open questions, with a default owner.
    `ops/system.yaml` in the parent folder THEN it exits 0. Every skipped test names the adopter file it
    needs, and no test reads a path outside the repository.
 3. WHEN infrastructure is checked out at `notaire/infra/` (the parent publishes `ops/system.yaml`) and
-   `bash infra/verify.sh` runs THEN it exits 0. The adopter-only tests run, so the as-submodule skip count
+   `bash verify.sh` runs from the `infra/` checkout THEN it exits 0. The adopter-only tests run, so the as-submodule skip count
    is strictly lower than the standalone count.
 4. WHEN `NOTAIRE_APP_ROOT` is set THEN `_layout.py` and `common.sh` both use it, whatever the parent folder
    holds. WHEN it is unset THEN both fall back to a parent that publishes `ops/system.yaml`, or else to
@@ -168,15 +168,14 @@ and run under `bash verify.sh`.
 Command gates the build must keep green and report with their output:
 
 - `cd infrastructure && bash verify.sh`: exit 0; also report the skip count.
-- As a submodule: `git clone -q ../infrastructure "$T/notaire/infra"` into a copy of the notaire worktree
-  at `$T/notaire` (local, no network), then `bash "$T/notaire/infra/verify.sh"`: exit 0; also report the
+- As a submodule: clone infrastructure into an adopter worktree with an `ops/system.yaml` descriptor,
+  then run its verifier: exit 0; also report the
   skip count.
-- `cd notaire && python3 workspace/sdlc/check-broken-paths.py --repo infrastructure=../infrastructure | grep -c '^infrastructure/'`:
-  prints `0`.
+- The Notaire broken-path checker reports zero infrastructure findings.
 - `cd infrastructure && npx --yes markdownlint-cli2 "**/*.md"`: exit 0. If npm cannot be reached, record
   the exact error and do not count the check as passed.
 - `aisdlc gate plan` in notaire, infrastructure, notaire-security and notaire-testing.
-- `bash notaire-security/verify.sh` and `bash notaire-testing/verify.sh`, unchanged.
+- The unchanged notaire-security and notaire-testing verifiers pass.
 
 ## Write set
 
@@ -252,7 +251,7 @@ concept/infrastructure-configuration-compose-project-name.
   notes.
 - [not blocking] Who owns the notaire-side `infra/` findings? Default: NT-7 (cross-repo-refs), because
   NT-4 changes only infrastructure. They are:
-  - `notaire/workspace/modules.yaml:20` `verify: bash infra/verify.sh` is `unresolved` while the gitlink
+  - the Notaire module manifest's infrastructure verification command is unresolved while the gitlink
     is uninitialised. The NT-2 finding map gives it to NT-4, but the fix lives in notaire's
     `modules.py`/`workspace/verify.sh`, which NT-7 already owns for the gitlink requirement.
   - `notaire/.github/workflows/backup-restore-smoke.yml:52` calls `infra/scripts/backup-postgres.sh`,

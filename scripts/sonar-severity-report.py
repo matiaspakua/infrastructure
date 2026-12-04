@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Print SonarQube BLOCKER/CRITICAL/MAJOR issue counts for Notaire projects (#1737).
 
-Usage (Sonar up locally, e.g. after bash infra/scripts/start-infra.sh):
+Usage (Sonar up locally, e.g. after bash scripts/start-infra.sh):
 
-    python3 infra/scripts/sonar-severity-report.py
-    python3 infra/scripts/sonar-severity-report.py --url http://localhost:9000
+    python3 scripts/sonar-severity-report.py
+    python3 scripts/sonar-severity-report.py --url http://localhost:9000
 
 Credentials: SONAR_ADMIN_USER / SONAR_ADMIN_PASSWORD (defaults admin/admin),
 or SONAR_TOKEN as a Bearer-style basic user with empty password.

@@ -66,11 +66,9 @@ REFERENCE_EXEMPT_PREFIXES = (
     "docs/openspec/",
     "backend-api/src/main/resources/db/migration/",
     "CHANGELOG.md",
-    "infra/tests/test_infra_standalone.py",
 )
 
 ESCAPE_CANDIDATE = re.compile(r"(?:\.\./)+[\w.-]*")
-ESCAPE_EXEMPTION_MARKER = "INFRA_ROOT_ENV_FALLBACK"
 SCANNED_SUFFIXES = {".md", ".py", ".yml", ".yaml", ".sh"}
 
 COMPOSE_VARIABLE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)")
@@ -111,8 +109,6 @@ class InfraSelfContainmentTest(unittest.TestCase):
         escapes = []
         for path in infra_files(SCANNED_SUFFIXES):
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if ESCAPE_EXEMPTION_MARKER in line:
-                    continue
                 for match in ESCAPE_CANDIDATE.finditer(line):
                     resolved = Path(os.path.normpath(path.parent / match.group(0)))
                     if INFRA not in (resolved, *resolved.parents):
