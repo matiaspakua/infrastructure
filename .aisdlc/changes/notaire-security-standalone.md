@@ -1,12 +1,19 @@
 # Make notaire-security standalone, documented, verified, and agent-ready (infrastructure share)
 
-Issue: #NT-5 (factory intent NT-5; there is no GitHub issue for it)
+Issue: #NT-5 (factory intent; no GitHub issue number was supplied)
 
 ## Why
 
 NT-5 makes the `notaire-security` repository standalone, documented, verified and agent-ready. The full plan is in
 `notaire/.aisdlc/changes/notaire-security-standalone.md` (copied to `notaire-security/.aisdlc/changes/`).
 This record exists because the factory runs `aisdlc gate plan` in every repository of the line.
+
+## Scope decision
+
+NT-5 remains scoped to notaire-security. The notaire pre-push failure at the supplied base and
+missing satellite pre-push gate declarations remain baseline, out of scope; related notaire
+preflight work is assigned to NT-3/NT-7. Do not edit preflight scripts or pre-push gate declarations,
+and do not skip or weaken pre-push gates.
 
 ## What changes
 
