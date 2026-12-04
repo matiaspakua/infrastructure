@@ -14,9 +14,15 @@ ROOT = Path(__file__).resolve().parents[1]
 RENDER = ROOT / "scripts" / "render-system.py"
 FIXTURE = ROOT / "systems" / "fixtures" / "example.yaml"
 SCHEMA = ROOT / "systems" / "schema.json"
+COMMON = ROOT / "scripts" / "common.sh"
 
 
 class SystemDescriptorTest(unittest.TestCase):
+    def test_system_descriptor_follows_app_root(self) -> None:
+        common = COMMON.read_text(encoding="utf-8")
+        self.assertIn('"$NOTAIRE_APP_ROOT/ops/system.yaml"', common)
+        self.assertIn('"$INFRA_DIR/systems/fixtures/example.yaml"', common)
+
     def test_schema_and_fixture_exist(self) -> None:
         self.assertTrue(SCHEMA.is_file())
         self.assertTrue(FIXTURE.is_file())

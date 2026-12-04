@@ -11,24 +11,23 @@ import json
 import os
 import re
 import unittest
+from pathlib import Path
 
 import yaml
 
-from _layout import INFRA, REPO_ROOT  # noqa: E402
-REPO_ROOT = str(REPO_ROOT)
+from _layout import APP_ROOT, INFRA  # noqa: E402
 INFRA = str(INFRA)
 
 QUERIES = os.path.join(INFRA, "observability", "prometheus", "postgres_exporter.yml")
 DASHBOARD = os.path.join(
-    REPO_ROOT,
-    "infra",
+    INFRA,
     "observability",
     "grafana",
     "provisioning",
     "dashboards",
     "notaire-postgres.json",
 )
-MIGRATIONS = os.path.join(REPO_ROOT, "backend-api", "src", "main", "resources", "db", "migration")
+MIGRATIONS = os.path.join(APP_ROOT or "", "backend-api", "src", "main", "resources", "db", "migration")
 
 # PromQL series Grafana expects (must equal scraped names).
 EXPECTED_SERIES = (
@@ -89,6 +88,7 @@ class ExtendQueryNamingTest(unittest.TestCase):
 
 
 class ExporterSelectGrantsTest(unittest.TestCase):
+    @unittest.skipUnless(APP_ROOT, "requires adopter backend-api/src/main/resources/db/migration")
     def test_flyway_grants_exporter_select_on_business_tables(self):
         grants = [
             name
@@ -133,6 +133,10 @@ class ExporterSelectGrantsTest(unittest.TestCase):
 
 
 class OpsRatePanelTest(unittest.TestCase):
+    def test_postgres_panels_resolve_without_infra_prefix(self):
+        source = Path(__file__).read_text(encoding="utf-8")
+        self.assertNotIn('"infra",\n    "observability"', source)
+
     def test_ops_rate_uses_existing_notaire_operation_total(self):
         with open(DASHBOARD, encoding="utf-8") as handle:
             dashboard = json.load(handle)

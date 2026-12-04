@@ -71,7 +71,7 @@ REFERENCE_EXEMPT_PREFIXES = (
 
 ESCAPE_CANDIDATE = re.compile(r"(?:\.\./)+[\w.-]*")
 ESCAPE_EXEMPTION_MARKER = "INFRA_ROOT_ENV_FALLBACK"
-SCANNED_SUFFIXES = {".yml", ".yaml", ".sh"}
+SCANNED_SUFFIXES = {".md", ".py", ".yml", ".yaml", ".sh"}
 
 COMPOSE_VARIABLE = re.compile(r"\$\{([A-Z][A-Z0-9_]*)")
 REAL_SONAR_TOKEN = re.compile(r"^SONAR_TOKEN=\S*sq[pua]_", re.MULTILINE)
@@ -118,6 +118,16 @@ class InfraSelfContainmentTest(unittest.TestCase):
                     if INFRA not in (resolved, *resolved.parents):
                         escapes.append(f"{path.relative_to(REPO_ROOT)}:{number}: {match.group(0)}")
         self.assertEqual([], escapes, f"infra/ references outside itself: {escapes}")
+
+    def test_no_infra_prefixed_paths(self):
+        """Standalone files address local assets directly, never through infra/."""
+        prefixed = []
+        pattern = re.compile(r"(?<![\w./-])infra/(?:observability|scripts|tests|verify\.sh)\b")
+        for path in infra_files(SCANNED_SUFFIXES):
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if not line.lstrip().startswith("#") and pattern.search(line):
+                    prefixed.append(f"{path.relative_to(INFRA)}:{number}")
+        self.assertEqual([], prefixed, f"infra-prefixed standalone paths: {prefixed}")
 
     def test_infra_scripts_do_not_assume_repo_root(self):
         offenders = [
