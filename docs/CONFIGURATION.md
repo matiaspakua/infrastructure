@@ -9,7 +9,7 @@ Everything configurable, and where. Template: [`../.env.example`](../.env.exampl
 |----------|---------|-------------------------------|
 | `POSTGRES_DB` | postgres-exporter connection string | `notaire` |
 | `POSTGRES_EXPORTER_USER` / `POSTGRES_EXPORTER_PASSWORD` | exporter login (role from Flyway V12, `pg_monitor` only) | `notaire_exporter` / `admin` |
-| `ACTUATOR_USER` / `ACTUATOR_PASSWORD` | Prometheus scrape of `/actuator/prometheus` | `admin` / `admin` |
+| `ACTUATOR_USER` / `ACTUATOR_PASSWORD` | Prometheus scrape of `/actuator/prometheus` | `notaire-metrics` / a value `ensure-actuator-credentials.sh` generates when the template still says `change-me` |
 | `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD` | Grafana admin login | `admin` / `admin` |
 | `SONAR_DB_USER` / `SONAR_DB_PASSWORD` | SonarQube's own database | `sonar` / `sonar` |
 | `SONAR_ADMIN_USER` / `SONAR_ADMIN_PASSWORD` | SonarQube admin (changed on first login by `run-sonar.sh`) | `admin` / `Admin@123456` |

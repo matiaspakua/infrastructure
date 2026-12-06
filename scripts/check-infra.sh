@@ -9,6 +9,17 @@ RED='\033[0;31m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/common.sh"
+ENV_FILE="$(resolve_env_file)"
+read_env_key() {
+    local key="$1"
+    grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true
+}
+ACTUATOR_USER_VALUE="$(read_env_key ACTUATOR_USER)"
+ACTUATOR_PASSWORD_VALUE="$(read_env_key ACTUATOR_PASSWORD)"
+
 PASSED=0
 FAILED=0
 TOTAL=0
@@ -101,7 +112,14 @@ echo "----------------------------------------"
 check_service "Backend API Health" "http://localhost:8080/actuator/health" 200
 check_service "Backend API Liveness" "http://localhost:8080/actuator/health/liveness" 200
 check_service "Backend API Readiness" "http://localhost:8080/actuator/health/readiness" 200
-check_service "Backend API Metrics" "http://localhost:8080/actuator/prometheus" 200 "admin:admin"
+if [ -n "$ACTUATOR_USER_VALUE" ] && [ -n "$ACTUATOR_PASSWORD_VALUE" ]; then
+    check_service "Backend API Metrics" "http://localhost:8080/actuator/prometheus" 200 \
+        "${ACTUATOR_USER_VALUE}:${ACTUATOR_PASSWORD_VALUE}"
+else
+    TOTAL=$((TOTAL + 1))
+    FAILED=$((FAILED + 1))
+    echo -e "Checking Backend API Metrics... ${RED}FAILED${NC} (ACTUATOR_USER / ACTUATOR_PASSWORD missing in $ENV_FILE)"
+fi
 check_service "Backend API Info" "http://localhost:8080/actuator/info" 200
 check_service "Swagger UI" "http://localhost:8080/swagger-ui/index.html" 200
 check_container "pgAdmin" "notary-pgadmin"
@@ -120,5 +138,7 @@ if [ $FAILED -eq 0 ]; then
 else
     echo -e "  ${YELLOW}>>> $FAILED service(s) not responding${NC}"
     echo "  Check logs with: docker logs <container-name>"
+    echo "=============================================================="
+    exit 1
 fi
 echo "=============================================================="

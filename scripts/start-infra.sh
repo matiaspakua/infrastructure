@@ -37,7 +37,14 @@ if [ ! -f "$ENV_FILE" ]; then
     echo -e "${YELLOW}No env file found — creating $ENV_FILE from infra/.env.example${NC}"
     cp "$INFRA_DIR/.env.example" "$ENV_FILE"
 fi
-bash "$SCRIPT_DIR/ensure-actuator-credentials.sh" "$ENV_FILE"
+ensure_out="$(bash "$SCRIPT_DIR/ensure-actuator-credentials.sh" "$ENV_FILE")"
+printf '%s\n' "$ensure_out"
+if printf '%s\n' "$ensure_out" | grep -q "Generated a random ACTUATOR_PASSWORD"; then
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx notary-backend; then
+        echo -e "${YELLOW}Actuator password was generated after notary-backend was already running.${NC}"
+        echo -e "${YELLOW}Recreate the API container so it loads the new ACTUATOR_PASSWORD; otherwise Prometheus gets HTTP 401.${NC}"
+    fi
+fi
 
 echo -e "${BLUE}========================================${NC}"
 echo -e "${BLUE}   Notaire Infrastructure Startup${NC}"
