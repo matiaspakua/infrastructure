@@ -11,9 +11,9 @@ this page describes what is defined here.
 ```text
 infra/
   README.md  .env.example
-  observability/   docker-compose.yml + prometheus/ grafana/ loki/ dashboard/
+  observability/   docker-compose.yml, docker-compose.cloud.yml, prometheus/ grafana/ loki/ dashboard/
   deploy/
-    kustomize/     base/ (4 services + nginx.conf)  overlays/staging/
+    kustomize/     base/ (4 services + nginx.conf)  overlays/staging/  overlays/prod/
   performance/
     k6/            load-test.js
   scripts/         common.sh start-infra.sh check-infra.sh run-sonar.sh generate-report.sh

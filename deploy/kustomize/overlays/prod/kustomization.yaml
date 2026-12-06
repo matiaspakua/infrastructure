@@ -1,0 +1,36 @@
+# Production overlay. Same four-service base as staging (#901 / #1044).
+# Image tags track the Notaire product version (0.12.0). Replica counts stay
+# at the base value of 1 until a measured capacity review changes them.
+#
+#   kubectl apply -k deploy/kustomize/overlays/prod
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: notaire
+
+resources:
+  - ../../base
+
+images:
+  - name: notaire-backend
+    newName: ghcr.io/matiaspakua/notaire/backend
+    newTag: 0.12.0 # x-release-please-version
+  - name: notaire-frontend
+    newName: ghcr.io/matiaspakua/notaire/frontend
+    newTag: 0.12.0 # x-release-please-version
+
+labels:
+  - pairs:
+      environment: production
+      app.kubernetes.io/version: 0.12.0 # x-release-please-version
+    includeSelectors: false
+    includeTemplates: true
+
+patches:
+  - target:
+      kind: Namespace
+      name: notaire
+    patch: |-
+      - op: add
+        path: /metadata/labels/environment
+        value: production

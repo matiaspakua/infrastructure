@@ -16,19 +16,22 @@ remains **publish-only** — apply these manifests manually to a real cluster.
 ## Layout
 
 ```text
-infra/deploy/kustomize/
+deploy/kustomize/
   base/                 # shared resources
-  overlays/staging/     # GHCR SHA image tags + staging labels
+  overlays/staging/     # GHCR 0.12.0 tags + environment=staging
+  overlays/prod/        # GHCR 0.12.0 tags + environment=production
 ```
 
 ## Quick start
 
 ```bash
 # Requires kustomize v5+
-kustomize build infra/deploy/kustomize/overlays/staging
+kustomize build deploy/kustomize/overlays/staging
+kustomize build deploy/kustomize/overlays/prod
+bash scripts/validate-manifests.sh
 
 # Static AC guard (issue #901)
-python3 infra/tests/test_staging_kustomize.py
+python3 tests/test_staging_kustomize.py
 
 # Apply (after replacing Secret placeholders + image SHAs)
 kubectl apply -k infra/deploy/kustomize/overlays/staging

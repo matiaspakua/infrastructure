@@ -12,13 +12,31 @@ import { check, sleep } from 'k6';
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 const ADMIN_USER = __ENV.ADMIN_USER || 'admin';
 const ADMIN_PASSWORD = __ENV.ADMIN_PASSWORD || 'admin';
+// K6_PROFILE=smoke is a short single-user pass. The default load profile is the
+// CU74 run (10 virtual users). Both profiles use the same thresholds.
+const PROFILE = __ENV.K6_PROFILE || 'load';
+const PROFILES = {
+  smoke: {
+    stages: [
+      { duration: '15s', target: 1 },
+      { duration: '30s', target: 1 },
+      { duration: '15s', target: 0 },
+    ],
+  },
+  load: {
+    stages: [
+      { duration: '30s', target: 10 },
+      { duration: '1m', target: 10 },
+      { duration: '30s', target: 0 },
+    ],
+  },
+};
+if (!PROFILES[PROFILE]) {
+  throw new Error('K6_PROFILE must be smoke or load');
+}
 
 export const options = {
-  stages: [
-    { duration: '30s', target: 10 },  // Ramp up to 10 users
-    { duration: '1m', target: 10 },   // Stay at 10 users
-    { duration: '30s', target: 0 },   // Ramp down
-  ],
+  stages: PROFILES[PROFILE].stages,
   thresholds: {
     // CU74 objective: p95 < 2s; absolute response budget under load is < 10s.
     http_req_duration: ['p(95)<2000'],

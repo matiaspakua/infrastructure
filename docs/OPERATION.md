@@ -19,8 +19,12 @@ after pulling if an older volume still shows a login form.
 ## Incidents
 
 When health, Postgres or Grafana panels fail, follow
-[INCIDENT-RUNBOOK.md](INCIDENT-RUNBOOK.md). That page is the response for
-#288. It does not set an on-call rota.
+[INCIDENT-RUNBOOK.md](INCIDENT-RUNBOOK.md). Each Prometheus alert has its own
+checks in [ALERT-RUNBOOKS.md](ALERT-RUNBOOKS.md). Objectives are in
+[SLO.md](SLO.md). Environments and the secret matrix are in
+[ENVIRONMENTS.md](ENVIRONMENTS.md) and
+[CONFIG-SECRET-MATRIX.md](CONFIG-SECRET-MATRIX.md). The incident page is the
+response for #288. It does not set an on-call rota.
 
 ## Health check
 
@@ -135,14 +139,43 @@ projects and credentials are in the env file.
 ## Reports
 
 ```bash
-bash infra/scripts/generate-report.sh    # Markdown + HTML under infra/reports/ (git-ignored)
+bash scripts/generate-report.sh    # Markdown + HTML under reports/ (git-ignored)
 ```
+
+A dated validation report that is kept is written under `docs/reports/` after
+the commands in that report have been run. It copies measured numbers only.
+
+## Manifest validation
+
+```bash
+bash scripts/validate-manifests.sh
+```
+
+Runs `kustomize build` and kubeconform for `overlays/staging` and `overlays/prod`.
+
+## Resilience
+
+With the application containers up:
+
+```bash
+bash scripts/resilience-check.sh
+```
+
+The script dumps `notaire`, restores that dump into `notaire_restore_check`,
+compares `flyway_schema_history`, drops only the side database, then restarts
+`notary-backend` and `notary-postgres` and waits for health. It prints the
+dump size and the two recovery times.
 
 ## Load test
 
 ```bash
+# CU74 load profile (default): 10 virtual users, p95 < 2s, errors < 1%
 k6 run -e BASE_URL=http://localhost:8080 -e ADMIN_USER=admin -e ADMIN_PASSWORD=admin \
-  infra/performance/k6/load-test.js
+  -e K6_PROFILE=load performance/k6/load-test.js
+
+# Short single-user pass, same thresholds
+k6 run -e BASE_URL=http://localhost:8080 -e ADMIN_USER=admin -e ADMIN_PASSWORD=admin \
+  -e K6_PROFILE=smoke performance/k6/load-test.js
 ```
 
 ## Staging deployment (Kustomize)
@@ -174,10 +207,12 @@ Needs `kustomize` v5+ and a Kubernetes cluster (not provided here).
 
 3. Render, validate and apply:
 
-   ```bash
-   kustomize build infra/deploy/kustomize/overlays/staging | kubectl apply -f -
-   python3 infra/tests/test_staging_kustomize.py
-   ```
+```bash
+bash scripts/validate-manifests.sh
+kustomize build deploy/kustomize/overlays/staging | kubectl apply -f -
+kustomize build deploy/kustomize/overlays/prod | kubectl apply -f -
+python3 tests/test_staging_kustomize.py
+```
 
 4. Reach the app only through the reverse-proxy LoadBalancer. A published image
    does **not** mean the cluster was updated: apply is a separate manual step.

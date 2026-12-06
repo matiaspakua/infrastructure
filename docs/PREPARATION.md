@@ -11,9 +11,10 @@ What you need before running anything in `infra/`. Next: [CONFIGURATION](CONFIGU
 | ~6 GB free RAM | SonarQube alone needs ~2 GB | observability stack |
 | Linux hosts: `sysctl vm.max_map_count=262144` | SonarQube's embedded search | SonarQube |
 | The Notaire application running | the stack joins its Docker network and scrapes it | observability stack |
-| `kustomize` v5+ and `kubectl` | render and apply the manifests | staging deploy |
-| Python 3 + PyYAML | static guard tests in `scripts/` | CI / local checks |
-| `k6` (or the CI action) | load test | performance |
+| `kustomize` v5+ and `kubectl` | render and apply the manifests | staging and prod deploy |
+| `kubeconform` | schema-check the rendered manifests (`scripts/validate-manifests.sh`) | manifest validation |
+| Python 3 + PyYAML | static guard tests | local checks |
+| `k6` | load test; `K6_PROFILE=smoke` or `K6_PROFILE=load` | performance |
 
 ## 1. Application first
 
