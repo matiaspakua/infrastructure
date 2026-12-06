@@ -1,0 +1,31 @@
+# Host-network companion for Notaire's docker-compose.cloud.yml.
+# Application containers share the host network, so bridge DNS names such as
+# notary-backend do not resolve. extra_hosts sends those names to the host,
+# where the published ports listen. The collector is published on loopback so
+# the API can export OTLP to 127.0.0.1:4318.
+#
+#   INFRA_CLOUD=1 bash scripts/start-infra.sh
+#   # and, before the application compose, export:
+#   OTEL_METRICS_URL=http://127.0.0.1:4318/v1/metrics
+#   OTEL_TRACES_URL=http://127.0.0.1:4318/v1/traces
+services:
+  otel-collector:
+    ports:
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:4317:4317"
+
+  prometheus:
+    extra_hosts:
+      - "notary-backend:host-gateway"
+      - "notaire-frontend:host-gateway"
+
+  postgres-exporter:
+    extra_hosts:
+      - "notary-postgres:host-gateway"
+
+  blackbox-exporter:
+    extra_hosts:
+      - "notary-backend:host-gateway"
+      - "notaire-frontend:host-gateway"
+      - "notary-postgres:host-gateway"
+      - "notary-pgadmin:host-gateway"

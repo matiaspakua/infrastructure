@@ -2,7 +2,8 @@
 
 Use this when the notarial stack is up in the wrong way: health fails, Postgres
 is unreachable, or Grafana panels are empty. Day-to-day start and stop stay in
-[OPERATION.md](OPERATION.md). This page does not define an on-call rota. No
+[OPERATION.md](OPERATION.md). Per-alert checks are in
+[ALERT-RUNBOOKS.md](ALERT-RUNBOOKS.md). This page does not define an on-call rota. No
 on-call rota is configured. The repository owner is the escalation until one
 exists. A practice exercise has not been recorded here.
 

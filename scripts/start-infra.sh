@@ -50,16 +50,27 @@ echo -e "${BLUE}========================================${NC}"
 echo -e "${BLUE}   Notaire Infrastructure Startup${NC}"
 echo -e "${BLUE}========================================${NC}\n"
 
+COMPOSE_ARGS=(--env-file "$ENV_FILE" -f "$INFRA_COMPOSE")
+if [ "${INFRA_CLOUD:-}" = "1" ]; then
+    COMPOSE_ARGS+=(-f "$INFRA_DIR/observability/docker-compose.cloud.yml")
+fi
+
 # The infra stack attaches to the application network (external). The app must
-# be up first so that network exists.
+# be up first so that network exists. Host-networked cloud boots do not attach
+# the application containers to it, so cloud mode creates the network by name.
 if ! docker network inspect "$APP_NETWORK" &> /dev/null; then
-    echo -e "${RED}✗ Application network '$APP_NETWORK' not found.${NC}"
-    echo -e "  Start the application first: ${YELLOW}bash workspace/stack/start.sh${NC}"
-    exit 1
+    if [ "${INFRA_CLOUD:-}" = "1" ]; then
+        echo -e "${YELLOW}Cloud mode: creating '$APP_NETWORK'. Host-networked application containers do not join it.${NC}"
+        docker network create "$APP_NETWORK"
+    else
+        echo -e "${RED}✗ Application network '$APP_NETWORK' not found.${NC}"
+        echo -e "  Start the application first: ${YELLOW}bash workspace/stack/start.sh${NC}"
+        exit 1
+    fi
 fi
 
 echo -e "${YELLOW}Starting infrastructure services...${NC}"
-$DC_CMD --env-file "$ENV_FILE" -f "$INFRA_COMPOSE" up -d --build
+$DC_CMD "${COMPOSE_ARGS[@]}" up -d --build
 echo -e "${GREEN}✓ Infra containers started${NC}\n"
 
 # Wait for the key HTTP services to become ready.

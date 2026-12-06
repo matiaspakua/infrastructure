@@ -54,11 +54,15 @@ repository; see its `.env.example`.
 | `observability/dashboard/config.yml` | Homer landing page links |
 | `infra/deploy/kustomize/base/nginx.conf` | the one reverse-proxy config (compose + Kubernetes) |
 
-## Known limitation
+## Actuator scrape credentials
 
-The `basic_auth` block in `prometheus.yml` is a literal `admin`/`admin`, not read
-from `ACTUATOR_*`. If you change the backend's Actuator credentials, edit that
-block too.
+`prometheus.yml` does not contain the password. The `notaire-backend` job sets
+`basic_auth.username_file` and `basic_auth.password_file` to files Compose
+fills from `ACTUATOR_USER` and `ACTUATOR_PASSWORD`
+(`observability/docker-compose.yml` secrets). `start-infra.sh` runs
+`ensure-actuator-credentials.sh`, which replaces a `change-me` placeholder
+before Prometheus starts. If that placeholder is replaced after `notary-backend`
+is already running, recreate the API container or Prometheus receives HTTP 401.
 
 ## Pinned images
 
