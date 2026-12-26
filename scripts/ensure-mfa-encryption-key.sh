@@ -17,7 +17,7 @@ case "$current" in
 esac
 
 generated="$(openssl rand -base64 32)"
-tmp="$(mktemp)"
+tmp="$(mktemp "${TMPDIR:-/tmp}/mfa-key.XXXXXX")"
 grep -vE '^NOTAIRE_MFA_ENCRYPTION_KEY=' "$ENV_FILE" > "$tmp" || true
 printf 'NOTAIRE_MFA_ENCRYPTION_KEY=%s\n' "$generated" >> "$tmp"
 cat "$tmp" > "$ENV_FILE"

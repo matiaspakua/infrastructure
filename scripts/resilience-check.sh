@@ -26,7 +26,11 @@ PGCONTAINER="${NOTAIRE_POSTGRES_CONTAINER_NAME:-notary-postgres}"
 APICONTAINER="${NOTAIRE_BACKEND_CONTAINER_NAME:-notary-backend}"
 HEALTH_URL="${BACKEND_HEALTH_URL:-http://127.0.0.1:8080/actuator/health}"
 RESTORE_DB="${RESTORE_DB:-notaire_restore_check}"
-DUMP_PATH="/tmp/notaire-backup.dump"
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/notaire-resilience.XXXXXX")"
+trap 'rm -rf "$WORKDIR"' EXIT
+# Dump stays inside the Postgres container; the restore log stays in TMPDIR.
+DUMP_PATH="/var/lib/postgresql/data/notaire-backup.dump"
+RESTORE_LOG="$WORKDIR/notaire-pg-restore.log"
 
 fail() {
     echo "resilience_result=FAIL"
@@ -79,8 +83,8 @@ docker exec "$PGCONTAINER" psql -U "$PGUSER" -d postgres -c \
 docker exec "$PGCONTAINER" psql -U "$PGUSER" -d postgres -c \
     "CREATE DATABASE ${RESTORE_DB};" >/dev/null
 if ! docker exec "$PGCONTAINER" pg_restore -U "$PGUSER" -d "$RESTORE_DB" \
-    --no-owner --exit-on-error "$DUMP_PATH" >/tmp/notaire-pg-restore.log 2>&1; then
-    cat /tmp/notaire-pg-restore.log >&2
+    --no-owner --exit-on-error "$DUMP_PATH" >"$RESTORE_LOG" 2>&1; then
+    cat "$RESTORE_LOG" >&2
     docker exec "$PGCONTAINER" psql -U "$PGUSER" -d postgres -c \
         "DROP DATABASE IF EXISTS ${RESTORE_DB};" >/dev/null || true
     fail "pg_restore exited non-zero"
