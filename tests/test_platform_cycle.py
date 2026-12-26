@@ -149,5 +149,14 @@ class PlatformScriptsTest(unittest.TestCase):
         self.assertGreaterEqual(result.stdout.count("Valid: 11"), 2, result.stdout)
 
 
+def load_tests(loader, tests, pattern):
+    """verify.sh lists this file; also run the closed-in TMPDIR guards (#2611)."""
+    suite = unittest.TestSuite()
+    suite.addTests(tests)
+    suite.addTests(loader.loadTestsFromName("test_gate_tmpdir"))
+    suite.addTests(loader.loadTestsFromName("test_prometheus_actuator_credentials"))
+    return suite
+
+
 if __name__ == "__main__":
     unittest.main()

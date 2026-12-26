@@ -27,3 +27,4 @@ python3 tests/test_obs_dashboard_wiring.py
 python3 tests/test_local_tools_no_login.py
 python3 tests/test_verify_signals.py
 python3 tests/test_platform_cycle.py
+python3 tests/test_gate_tmpdir.py
