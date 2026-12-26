@@ -150,13 +150,29 @@ class NginxSingleSourceTest(unittest.TestCase):
         self.assertTrue(NGINX_CONF.is_file(), "nginx.conf must exist under deploy/kustomize/base")
         # When this product is a git submodule, the adopter index only has a gitlink for
         # infra/, so list nginx.conf inside the infrastructure repository itself.
-        out = subprocess.run(
-            ["git", "ls-files", "-z", "deploy/kustomize/base/nginx.conf"],
+        # A factory line may hold infra/ as a plain folder (no .git); then git walks
+        # up to the adopter and ls-files cannot see the nested tree.
+        toplevel = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
             cwd=INFRA,
             capture_output=True,
+            text=True,
             check=True,
-        ).stdout.decode("utf-8")
-        found = [p for p in out.split("\0") if p]
+        ).stdout.strip()
+        if Path(toplevel).resolve() == INFRA.resolve():
+            out = subprocess.run(
+                ["git", "ls-files", "-z", "deploy/kustomize/base/nginx.conf"],
+                cwd=INFRA,
+                capture_output=True,
+                check=True,
+            ).stdout.decode("utf-8")
+            found = [p for p in out.split("\0") if p]
+        else:
+            found = sorted(
+                str(path.relative_to(INFRA))
+                for path in INFRA.rglob("nginx.conf")
+                if path.is_file()
+            )
         self.assertEqual(
             ["deploy/kustomize/base/nginx.conf"],
             found,
