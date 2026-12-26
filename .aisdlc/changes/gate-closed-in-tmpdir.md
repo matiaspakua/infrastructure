@@ -60,9 +60,10 @@ system's temp folder when unset — proved by the static lint over the finite sc
 
 #2611 / NOTA-1 → scenarios 1–6 above (serve notaire scenarios 5, 6, 12 and 13) →
 `tests/test_gate_tmpdir.py` → commit on branch `factory/NOTA-1` of infrastructure → its pull
-request, merged first and with a merge commit (never squashed or rebased) → notaire's `infra`
-pointer and the pins in notaire's `AGENTS.md` and `MULTI-TEAM-CONTRACT.md` set to that commit's
-SHA (tag `infra-v1.1.1` named, created by the Owner after merge) → `CHANGELOG.md` entry.
+request, merged first and with a merge commit (never squashed or rebased) → in this line the changed files are copied into
+`notaire/infra/` (not recorded by git) → a person's follow-up commit on notaire's branch sets
+notaire's `infra` pointer and the pins in its `AGENTS.md` and `MULTI-TEAM-CONTRACT.md` to that
+commit's SHA (tag `infra-v1.1.1` named, created by the Owner after merge) → `CHANGELOG.md` entry.
 
 ## Write set
 
