@@ -21,12 +21,13 @@ fail=0
 for overlay in staging prod; do
     dir="$ROOT/deploy/kustomize/overlays/$overlay"
     # kubeconform ignores files that do not end in .yaml, .yml or .json.
-    out="$(mktemp --suffix=.yaml)"
+    tmpdir_manifests="$(mktemp -d "${TMPDIR:-/tmp}/manifests.XXXXXX")"
+    out="$tmpdir_manifests/overlay.yaml"
     echo "kustomize build $overlay"
     if ! "$KUSTOMIZE" build "$dir" >"$out"; then
         echo "FAIL $overlay: kustomize build" >&2
         fail=1
-        rm -f "$out"
+        rm -rf "$tmpdir_manifests"
         continue
     fi
     docs="$(grep -c '^kind:' "$out" || true)"
@@ -41,7 +42,7 @@ for overlay in staging prod; do
     else
         echo "PASS $overlay resources=$docs"
     fi
-    rm -f "$out"
+    rm -rf "$tmpdir_manifests"
 done
 
 exit "$fail"

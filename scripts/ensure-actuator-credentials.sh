@@ -16,7 +16,7 @@ case "$current" in
 esac
 
 generated="$(openssl rand -hex 24)"
-tmp="$(mktemp)"
+tmp="$(mktemp "${TMPDIR:-/tmp}/actuator.XXXXXX")"
 grep -vE '^ACTUATOR_PASSWORD=' "$ENV_FILE" > "$tmp" || true
 printf 'ACTUATOR_PASSWORD=%s\n' "$generated" >> "$tmp"
 cat "$tmp" > "$ENV_FILE"
