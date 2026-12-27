@@ -396,6 +396,7 @@ class CopiesTest(unittest.TestCase):
                 # Keep the first check held, but let a second check run its own steps.
                 self.harness.control(pause_at="")
                 first_copies = self.harness.copies()
+                calls_before = len(self.harness.calls())
                 other = Harness(self.root)
                 other_env = other.env({"TMPDIR": str(self.root / "other-tmp")})
                 Path(other_env["TMPDIR"]).mkdir(exist_ok=True)
@@ -419,6 +420,19 @@ class CopiesTest(unittest.TestCase):
                         self.harness.copies()["databases"],
                         "the second check touched the first check's test database",
                     )
+                    new_calls = self.harness.calls()[calls_before:]
+                    for row in new_calls:
+                        joined = " ".join(row.get("argv") or [])
+                        if (
+                            "DROP DATABASE" in joined
+                            or "docker rm" in joined
+                            or " rm " in f" {joined} "
+                            or "resilience-lock" in joined
+                            or "resilience-copy" in joined
+                        ):
+                            self.fail(
+                                f"the refused check removed a lock or a copy:\n{joined}"
+                            )
                 finally:
                     self.harness.release()
                     code, out, err = finish(first, timeout=15)
@@ -503,7 +517,8 @@ class CopiesTest(unittest.TestCase):
                 self.harness.control(pause_at="count_restored")
                 proc = start_script(self.harness)
                 self.harness.wait_paused("count_restored")
-                self.harness.control(pause_at="", **control)
+                self.harness.control(**control)
+                self.harness.release()
                 code, out, err = finish(proc, timeout=15)
                 result = subprocess.CompletedProcess(
                     args=["bash", str(SCRIPT)], returncode=code, stdout=out, stderr=err
@@ -570,11 +585,11 @@ class CopiesTest(unittest.TestCase):
 
     def test_docker_tests_report_not_run(self):
         self.assertTrue(DOCKER_TESTS.is_file(), "tests/resilience_docker.py is missing")
+        hidden = Path(tempfile.mkdtemp(prefix="no-docker-path-"))
+        self.addCleanup(shutil.rmtree, hidden, True)
         env = dict(os.environ)
         env.pop("REQUIRE_DOCKER", None)
-        env["PATH"] = os.pathsep.join(
-            [str(Path(sys.executable).parent), "/usr/bin", "/bin"]
-        )
+        env["PATH"] = str(hidden)
         result = subprocess.run(
             [sys.executable, str(DOCKER_TESTS)],
             capture_output=True,
