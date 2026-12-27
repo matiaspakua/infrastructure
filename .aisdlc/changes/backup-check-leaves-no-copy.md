@@ -96,9 +96,13 @@ Rules for the shell code, tried on this Mac's bash 3.2.57 with INT, TERM, HUP an
    record which tests fail and why. The stand-in must run the current script to PASS first: otherwise a failure
    proves only that the stand-in is wrong.
 2. **Red, with Docker.** `tests/resilience_docker.py`, the one command the owner runs by hand.
-3. **Green.** `scripts/resilience-check.sh`.
-4. **Documents and wiring.** `docs/OPERATION.md`, the two new lines of `verify.sh`, `REQUIRE_DOCKER=1` in the CI step.
-5. **Notaire.** Its record. Copy the changed files into `notaire/infra/` (git does not record them there).
+3. **Red, wiring.** Register the new tests in `tests/test_platform_cycle.py` and correct
+   `test_docker_tests_report_not_run`, both as written in "How the verification runs the tests". **`verify.sh` is not
+   changed**, by any stage. `bash verify.sh` must then fail on the current script.
+4. **Green.** `scripts/resilience-check.sh`.
+5. **Green, documents and CI.** `docs/OPERATION.md`, and the CI step `Backup check with Docker`, after `Module verify`:
+   `REQUIRE_DOCKER=1 python3 tests/resilience_docker.py`.
+6. **Notaire.** Its record. Copy the changed files into `notaire/infra/` (git does not record them there).
 
 ### Engineering rules
 
@@ -139,7 +143,7 @@ Rules for the shell code, tried on this Mac's bash 3.2.57 with INT, TERM, HUP an
 
 ## Test plan
 
-**Without Docker: `tests/test_resilience_copies.py`**, run by `verify.sh`. It runs the real script with a stand-in
+**Without Docker: `tests/test_resilience_copies.py`**, run by `bash verify.sh` (see below). It runs the real script with a stand-in
 `docker` and `curl` first on the `PATH` (`tests/resilience_standin.py`, not a test itself). The stand-in keeps
 containers, files and databases in a temp folder and must behave like Docker where it matters:
 
@@ -163,9 +167,22 @@ It starts its own throwaway PostgreSQL 16.15, volume and health endpoint under u
 installation, and removes them at the end. It ends with one line,
 `resilience_docker ran=<n> passed=<n> skipped=<n> failed=<n>`, after the name of each test that failed or did not
 run. The exit code is 1 when one failed and, with `REQUIRE_DOCKER=1`, also when one was skipped. Without that variable and without
-Docker, it prints `NOT RUN` for each test and exits 0, so that `verify.sh` can go on. CI has Docker and sets the
-variable. The file name has no `test_` prefix on purpose: Notaire runs `unittest discover` on this folder and hides
+Docker, it prints `NOT RUN` for each test and exits 0. CI has Docker and runs the same command in a step of its own.
+The file name has no `test_` prefix on purpose: Notaire runs `unittest discover` on this folder and hides
 the output of files that succeed, so a skip there would look like a pass.
+
+**How the verification runs the tests.** `verify.sh` decides whether a change passes, and the factory refuses it to
+the Red stage. It stays as it is. It already runs `tests/test_platform_cycle.py`, whose `load_tests` adds the tests of
+other files. NOTA-1 made that hook for its own Red stage (`24c5ccc`, on `main`), and this change uses it again:
+
+- `load_tests` also adds `test_resilience_copies`, only when `pattern is None`. That is the case for
+  `python3 tests/test_platform_cycle.py`, so `bash verify.sh` runs each new test and fails when one fails. Under
+  `unittest discover`, as in Notaire, `pattern` is set and the file is found by its own name, so it runs once, not twice.
+- `verify.sh` never starts the Docker tests. `test_docker_tests_report_not_run` prints their `NOT RUN` lines, the
+  `ran=0 passed=0` line and the command that runs them, so the output of the verification shows that they did not run.
+- That test hides Docker with a `PATH` that holds **only an empty temp folder**. As written by Red, the `PATH` keeps
+  Python's own folder and `/usr/bin`. Docker is in the first on the owner's Mac and in the second on CI, so the test
+  would start the real Docker tests and stop them after 20 seconds.
 
 Tests marked D are in `resilience_docker.py`; the others are in `test_resilience_copies.py`.
 
@@ -178,17 +195,17 @@ Tests marked D are in `resilience_docker.py`; the others are in `test_resilience
 | Scenario 5 | `test_no_dump_file_in_lasting_storage`: the stand-in's file log for the whole run; D the volume listed repeatedly while copying | Fails: the dump is there |
 | Scenario 6 | `test_check_after_a_forced_kill`: SIGKILL at every step, then a normal run that passes and removes before it copies; a leftover lock container that is `created` or `exited`; D SIGKILL while copying, and `docker kill` of PostgreSQL for the power cut | Fails: the old dump stays when the next run stops early, and there is no lock |
 | Scenario 7 | `test_dump_left_by_infra_v1_1_1_is_removed`, also when the new check then fails at its first copy step, and for the older place of `infra-v1.1.0`; D `infra-v1.1.1` place | Fails when the check stops early |
-| Scenario 8 | `test_second_check_stops_and_first_finishes`: the second starts at each step of the first, restart included, with another `TMPDIR`; two started together: exactly one runs; D while copying and while restarting | Fails: both run |
+| Scenario 8 | `test_second_check_stops_and_first_finishes`: the second starts at each step of the first, restart included, with another `TMPDIR`; two started together: exactly one runs; the refused check removes nothing, neither the lock nor a copy, shown by the call log; D while copying and while restarting | Fails: both run |
 | Scenario 9 | `test_application_database_is_never_touched`: checked after every case of scenarios 1 to 8, 10 and 11, by content and by the call log; D row counts and a checksum of each table before and after | Fails only for the case of scenario 10 |
 | Scenario 10 | `test_refuses_the_application_database_as_test_database`: same name, other letter case, `postgres`, the templates, a quote, a space, 64 letters; the call log holds no change | Fails: the database is dropped |
 | Scenario 11 | `test_copy_that_cannot_be_removed_is_a_fail`: database, file, copy container, and PostgreSQL not answering; the printed command is run in the stand-in and removes the leftover | Fails: no such message |
 | Scenario 12 | `test_result_lines_are_the_same`: the six lines in order, only the numbers may differ, exit code 0; D `dump_bytes` equals the size of a `pg_dump -Fc -f` of the same data | Passes before and after: a guard |
 | Scenario 13 | `test_operation_guide_covers_leftovers`: the section names the test database, says that nothing remains, and has the commands to find and to remove; those commands name the same things as the script | Fails: the section says none of it |
-| Scenario 14 | `test_docker_tests_report_not_run`: runs `resilience_docker.py` without Docker: `ran=0`, `passed=0`, each test `NOT RUN`, exit 0, and exit 1 with `REQUIRE_DOCKER=1`; `verify.sh` names both files | Fails: neither exists |
+| Scenario 14 | `test_docker_tests_report_not_run`: runs `resilience_docker.py` without Docker: `ran=0`, `passed=0`, each test `NOT RUN`, exit 0, and exit 1 with `REQUIRE_DOCKER=1`; `verify.sh` runs `tests/test_platform_cycle.py`, and the tests that file loads include every test of `test_resilience_copies`; `ci.yml` has the Docker command with `REQUIRE_DOCKER=1` | Fails: CI does not run the Docker command |
 | Scenario 15 | In the Notaire record: the check on the full system, and the version named the same everywhere | Not proved in this repository |
 
-`tests/test_gate_tmpdir.py` and `tests/test_platform_cycle.py` stay as they are and must still pass. The first
-refuses `/tmp/` in the script, so the old file of `infra-v1.1.0` is deleted with `cd /tmp && rm -f …` inside the
+`tests/test_gate_tmpdir.py` stays as it is. In `tests/test_platform_cycle.py` only `load_tests` changes. Both must
+still pass. The first refuses `/tmp/` in the script, so the old file of `infra-v1.1.0` is deleted with `cd /tmp && rm -f …` inside the
 container. That rule protects temp files of the host, and this path is not one.
 
 The factory's gates run the whole verification. Docker is not reachable from the line, so there the Docker tests are
@@ -223,6 +240,7 @@ manual command for that case.
 | `docker exec` in the database container and stop the programs there | `docker exec` passes no signals, the image may lack `pkill`, and a start and a stop can cross |
 | A lock file on the host | Users, checkouts and `TMPDIR`s differ; macOS has no `flock` command; a process number can go stale |
 | A PostgreSQL advisory lock | It is lost when the check restarts PostgreSQL, and a second check could start there |
+| Two new lines in `verify.sh` (the first version of this plan) | The factory refuses that file to the Red stage, and only a person may lift that. The hook in `load_tests` runs the same tests without touching it |
 
 No ADR: the change is inside one operator's script and adds no service, module or interface to the system. This
 section holds the context, the options and the consequences.
@@ -250,13 +268,14 @@ Remaining risks:
 - `tests/test_resilience_copies.py`
 - `tests/resilience_standin.py`
 - `tests/resilience_docker.py`
-- `verify.sh`
+- `tests/test_platform_cycle.py` (only `load_tests`)
 - `.github/workflows/ci.yml`
 - `docs/OPERATION.md`
 - `.aisdlc/changes/backup-check-leaves-no-copy.md`
 
 ## Open questions
 
+- [not blocking] Should `verify.sh` name `tests/test_resilience_copies.py` on a line of its own? Only a person can add it, and nothing here waits for it. Whoever adds it also takes the name out of `load_tests`, or the tests run twice.
 - [not blocking] Docker could not be reached while planning. Three facts are from knowledge, not from a run: end of input reaches `cat` when the Docker client is killed; a container joined to the database's network is accepted on `127.0.0.1` without a password, as in the image's default `pg_hba.conf`; `pg_restore` reads this dump from a pipe. The Docker command checks all three. If the second fails, pass the password by environment, never on the command line.
 - [not blocking] An installation that tightened `pg_hba.conf` for `127.0.0.1` but not for the local socket would now get a FAIL that names the refused login. None is known.
 - [not blocking] `RESTORE_DB` can still name another real database on the same server, which would be dropped, as today. The intent asks only to protect the application's. The guide warns about it.
