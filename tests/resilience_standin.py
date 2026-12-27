@@ -801,7 +801,11 @@ def _cmd_kill(store: Store, args: list[str]) -> int:
 def _cmd_ps(store: Store, args: list[str]) -> int:
     with store.locked():
         state = store.load()
-        names = list(state["containers"])
+        names = [
+            name
+            for name, info in state["containers"].items()
+            if info.get("status") == "running"
+        ]
     for name in names:
         sys.stdout.write(name + "\n")
     return 0

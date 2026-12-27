@@ -161,10 +161,37 @@ With the application containers up:
 bash scripts/resilience-check.sh
 ```
 
-The script dumps `notaire`, restores that dump into `notaire_restore_check`,
-compares `flyway_schema_history`, drops only the side database, then restarts
+The script copies `notaire` into the test database `notaire_restore_check` by
+piping `pg_dump` into `pg_restore`. It does not write a dump file. It compares
+`flyway_schema_history`, removes the test database, then restarts
 `notary-backend` and `notary-postgres` and waits for health. It prints the
-dump size and the two recovery times.
+dump size and the two recovery times. After every ending, including a failure
+or an interruption, nothing remains: no dump file and no test database.
+
+Only one check runs at a time. A second one stops and leaves the first alone.
+A check that was killed by force can leave `notaire_restore_check` until the
+next check or until you remove it. Use one infrastructure version per machine.
+
+To find a leftover:
+
+```bash
+docker ps -a --filter name=resilience-copy
+docker exec notary-postgres psql -U admin -d postgres -c "SELECT datname FROM pg_database;"
+docker exec notary-postgres stat /var/lib/postgresql/data/notaire-backup.dump
+docker exec notary-postgres sh -c 'cd /tmp && ls -1'
+```
+
+To remove a leftover:
+
+```bash
+docker rm -f notary-postgres-resilience-copy
+docker exec notary-postgres psql -U admin -d postgres -c "DROP DATABASE IF EXISTS \"notaire_restore_check\" WITH (FORCE);"
+docker exec notary-postgres rm -f /var/lib/postgresql/data/notaire-backup.dump
+docker exec notary-postgres sh -c 'cd /tmp && rm -f notaire-backup.dump'
+```
+
+`RESTORE_DB` may still name another real database on the same server. That
+database would be dropped. Do not point it at the application's database.
 
 ## Load test
 
