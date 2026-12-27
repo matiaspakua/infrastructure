@@ -16,6 +16,8 @@ jobs:
       - name: Install test deps
         run: pip install pyyaml
       - name: Module verify
+        env:
+          REQUIRE_DOCKER: "1"
         run: bash verify.sh
       - name: Compose config
         run: docker compose -f observability/docker-compose.yml config >/dev/null
