@@ -150,7 +150,7 @@ class Lab:
     def _wait_pg(self) -> None:
         for _ in range(60):
             ready = run(
-                ["docker", "exec", self.pg, "pg_isready", "-U", "admin", "-d", "notaire"],
+                ["docker", "exec", self.pg, "pg_isready", "-h", "127.0.0.1", "-U", "admin", "-d", "notaire"],
                 check=False,
             )
             if ready.returncode == 0:
