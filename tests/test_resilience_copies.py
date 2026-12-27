@@ -372,7 +372,7 @@ class CopiesTest(unittest.TestCase):
                     (
                         i
                         for i, row in enumerate(new_calls)
-                        if row["kind"] == "docker" and "pg_dump" in row["argv"]
+                        if row["kind"] == "docker" and "pg_dump" in " ".join(row["argv"])
                     ),
                     None,
                 )
@@ -384,17 +384,27 @@ class CopiesTest(unittest.TestCase):
                         and (
                             "DROP DATABASE" in " ".join(row["argv"])
                             or "rm" in row["argv"]
-                            or "resilience-copy" in " ".join(row["argv"])
+                            or (
+                                "resilience-copy" in " ".join(row["argv"])
+                                and "pg_dump" not in " ".join(row["argv"])
+                            )
                         )
                     ),
                     None,
                 )
-                if dump_at is not None and cleaned_at is not None:
-                    self.assertLess(
-                        cleaned_at,
-                        dump_at,
-                        f"after kill at {step}, the next check copied before it removed leftovers",
-                    )
+                self.assertIsNotNone(
+                    dump_at,
+                    f"after kill at {step}, the later run never copied",
+                )
+                self.assertIsNotNone(
+                    cleaned_at,
+                    f"after kill at {step}, the later run never removed leftovers",
+                )
+                self.assertLess(
+                    cleaned_at,
+                    dump_at,
+                    f"after kill at {step}, the next check copied before it removed leftovers",
+                )
                 self.assert_app_untouched(f"kill {step}")
         for status in ("created", "exited"):
             with self.subTest(lock=status):
@@ -621,9 +631,20 @@ class CopiesTest(unittest.TestCase):
             RESTORE_DB in script or "RESTORE_DB" in script,
             "the script no longer names the test database",
         )
-        self.assertTrue(
-            "notaire-backup.dump" in section or "resilience-copy" in section or RESTORE_DB in section,
-            "the guide's commands do not name the leftover the script can leave",
+        self.assertIn(
+            "notaire-backup.dump",
+            section,
+            "the guide's leftover commands do not name the dump file",
+        )
+        self.assertIn(
+            "resilience-copy",
+            section,
+            "the guide's leftover commands do not name the copy container",
+        )
+        self.assertIn(
+            "DROP DATABASE",
+            section,
+            "the guide's leftover commands do not drop the test database",
         )
 
     def test_docker_tests_report_not_run(self):

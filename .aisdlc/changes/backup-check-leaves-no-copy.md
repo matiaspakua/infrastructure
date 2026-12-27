@@ -43,21 +43,22 @@ deletion; comparing every table after the restore.
 
 ### How it works
 
-Order of a run. Steps 1 and 2 change nothing.
+Order of a run. Step 1 changes nothing.
 
 1. **Name.** `RESTORE_DB` must match `^[a-z_][a-z0-9_]{0,62}$`, and must not be `$PGDB`, `postgres`, `template0` or
    `template1`. SQL uses it in double quotes. Upper case is refused, because PostgreSQL folds an unquoted name:
    `Notaire` would mean `notaire`.
-2. **Waiting.** Both containers present, API UP, PostgreSQL ready: as today.
-3. **Lock.** Start `docker run -i --rm --pull never --network none --name <postgres container>-resilience-lock` with
+2. **Lock.** Both containers present. Then start `docker run -i --rm --pull never --network none --name <postgres container>-resilience-lock` with
    the image the database container already uses (`docker inspect -f '{{.Image}}'`) and `cat` as its program. Its
    standard input is a named pipe in `$WORKDIR` that only the script holds open. Docker allows a name once, so this
-   is the lock, for every user, checkout and `TMPDIR` of the machine. When the script dies in any way the pipe
+   is the lock, for every user, checkout and `TMPDIR` of the machine. The lock is taken before any wait for health
+   or PostgreSQL. When the script dies in any way the pipe
    closes, `cat` ends and the container goes.
    - Name taken and the container is running: another check is in progress. Stop.
    - Name taken and still `created` after 5 seconds, or `exited` or `dead` (a power cut): `docker rm` it **without
      `-f`**, which refuses a running one, and try once more.
    - Any other error: FAIL with Docker's message. Do not go on without the lock.
+3. **Waiting.** API UP, PostgreSQL ready: as today.
 4. **Leftovers.** `remove_copies` (below).
 5. **Copy.** `docker run --rm --pull never --network container:<postgres container> --name …-resilience-copy`, with
    `PGAPPNAME=notaire-resilience-check`, runs in one `bash -c`: `CREATE DATABASE`, then
