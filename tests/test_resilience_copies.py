@@ -220,6 +220,41 @@ class CopiesTest(unittest.TestCase):
                     self._interrupt_once(step, sig, target, close_output=(sig == signal.SIGHUP))
         self._second_interrupt_during_removal()
 
+    def test_interrupted_while_taking_the_lock_does_not_hang(self):
+        signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        for sig in signals:
+            with self.subTest(sig=sig):
+                self.harness.close()
+                shutil.rmtree(self.root, True)
+                self.root = Path(tempfile.mkdtemp(prefix="resilience-lock-int-"))
+                self.harness = Harness(self.root)
+                self.before = self.harness.app_snapshot()
+                self.harness.control(pause_at="lock")
+                proc = start_script(self.harness, close_output=(sig == signal.SIGHUP))
+                try:
+                    self.harness.wait_paused("lock")
+                except TimeoutError:
+                    self.harness.release()
+                    finish(proc)
+                    self.fail("the check never started taking the lock")
+                os.kill(proc.pid, sig)
+                time.sleep(0.05)
+                self.harness.release()
+                code, out, err = finish(proc, timeout=8)
+                text = out + err
+                self.assertNotEqual("PASS", result_line(out), f"lock {sig}: said PASS\n{text}")
+                self.assertNotEqual(0, code, f"lock {sig}: exit 0 after interruption")
+                self.assertNotIn(
+                    "notary-postgres-resilience-lock",
+                    self.harness.containers(),
+                    f"lock {sig}: the lock container remained and would refuse later checks",
+                )
+                self.assert_no_copy(f"lock {sig}")
+                self.assert_app_untouched(f"lock {sig}")
+                again = run_script(self.harness)
+                self.assertEqual(0, again.returncode, again.stdout + again.stderr)
+                self.assertEqual("PASS", result_line(again.stdout), again.stdout + again.stderr)
+
     def _interrupt_once(self, step: str, sig: int, target: str, close_output: bool):
         self.harness.close()
         shutil.rmtree(self.root, True)

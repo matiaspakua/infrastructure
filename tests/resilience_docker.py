@@ -34,6 +34,7 @@ TESTS = (
     "test_docker_failed_restore_leaves_no_copy",
     "test_docker_failed_step_leaves_no_copy_and_says_fail",
     "test_docker_interrupted_leaves_no_copy",
+    "test_docker_interrupted_while_taking_the_lock",
     "test_docker_no_dump_file_in_lasting_storage",
     "test_docker_check_after_a_forced_kill",
     "test_docker_dump_left_by_infra_v1_1_1_is_removed",
@@ -252,6 +253,19 @@ class Lab:
 
     def copy_container_running(self) -> bool:
         return any(name.endswith("-resilience-copy") for name in self.helpers())
+
+    def copy_container_id(self) -> str:
+        result = run(
+            ["docker", "inspect", "-f", "{{.Id}}", f"{self.pg}-resilience-copy"],
+            check=False,
+        )
+        if result.returncode != 0:
+            return ""
+        return result.stdout.strip()
+
+    def lock_running(self) -> bool:
+        listed = run(["docker", "ps", "--format", "{{.Names}}"], check=False)
+        return f"{self.pg}-resilience-lock" in listed.stdout.splitlines()
 
     def dump_or_restore_running(self) -> bool:
         listed = run(
@@ -564,6 +578,7 @@ def test_docker_failed_step_leaves_no_copy_and_says_fail(lab: Lab) -> None:
         result = small.check()
         if result_of(result.stdout) != "FAIL":
             raise AssertionError("full disk: no FAIL line\n" + result.stdout + result.stderr)
+        small.free_disk()
         no_copy(small)
     finally:
         small.close()
@@ -589,6 +604,40 @@ def test_docker_interrupted_leaves_no_copy(lab: Lab) -> None:
         if code == 0:
             raise AssertionError(f"interrupted while {what} exited 0\n{out}{err}")
         no_copy(lab)
+
+
+def test_docker_interrupted_while_taking_the_lock(lab: Lab) -> None:
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        lab.repair()
+        proc = lab.start_check()
+        try:
+            wait_until(lab, lab.lock_running, proc, 20, f"the lock container before signal {sig}")
+        except AssertionError:
+            if proc.poll() is None:
+                os.kill(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=10)
+            raise
+        os.kill(proc.pid, sig)
+        try:
+            code, out, err = finish_check(proc, timeout=20)
+        except subprocess.TimeoutExpired:
+            os.kill(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=10)
+            raise AssertionError(f"interrupted while taking the lock with {sig} hung")
+        if result_of(out) == "PASS":
+            raise AssertionError(f"interrupted while taking the lock said PASS\n{out}{err}")
+        if code == 0:
+            raise AssertionError(f"interrupted while taking the lock exited 0\n{out}{err}")
+        if lab.lock_running():
+            raise AssertionError("the lock container remained after the interruption")
+        no_copy(lab)
+        again = lab.check()
+        if again.returncode != 0 or result_of(again.stdout) != "PASS":
+            raise AssertionError(
+                "a later check was refused after an interruption while taking the lock\n"
+                + again.stdout
+                + again.stderr
+            )
 
 
 def test_docker_no_dump_file_in_lasting_storage(lab: Lab) -> None:
@@ -620,21 +669,28 @@ def test_docker_check_after_a_forced_kill(lab: Lab) -> None:
     time.sleep(0.5)
     leftover_db = lab.restore_db_present()
     leftover_dump = lab.dump_in_volume()
+    old_copy = lab.copy_container_id()
     lab.mark_restarts()
     nxt = lab.start_check()
-    if leftover_db or leftover_dump:
+
+    def next_copy_started() -> bool:
+        current = lab.copy_container_id()
+        return bool(current) and current != old_copy
+
+    if leftover_db or leftover_dump or old_copy:
         wait_until(
             lab,
             lambda: (not leftover_db or not lab.restore_db_present())
             and (not leftover_dump or not lab.dump_in_volume())
-            or lab.copying(),
+            or next_copy_started(),
             nxt,
             40,
             "the next check to start after SIGKILL",
         )
-        if lab.copying() and (
+        if next_copy_started() and (
             (leftover_db and lab.restore_db_present())
             or (leftover_dump and lab.dump_in_volume())
+            or (old_copy and lab.copy_container_id() == old_copy)
         ):
             if nxt.poll() is None:
                 os.kill(nxt.pid, signal.SIGKILL)
@@ -778,6 +834,7 @@ HANDLERS = {
     "test_docker_failed_restore_leaves_no_copy": test_docker_failed_restore_leaves_no_copy,
     "test_docker_failed_step_leaves_no_copy_and_says_fail": test_docker_failed_step_leaves_no_copy_and_says_fail,
     "test_docker_interrupted_leaves_no_copy": test_docker_interrupted_leaves_no_copy,
+    "test_docker_interrupted_while_taking_the_lock": test_docker_interrupted_while_taking_the_lock,
     "test_docker_no_dump_file_in_lasting_storage": test_docker_no_dump_file_in_lasting_storage,
     "test_docker_check_after_a_forced_kill": test_docker_check_after_a_forced_kill,
     "test_docker_dump_left_by_infra_v1_1_1_is_removed": test_docker_dump_left_by_infra_v1_1_1_is_removed,

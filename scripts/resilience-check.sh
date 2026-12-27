@@ -28,7 +28,6 @@ APICONTAINER="${NOTAIRE_BACKEND_CONTAINER_NAME:-notary-backend}"
 HEALTH_URL="${BACKEND_HEALTH_URL:-http://127.0.0.1:8080/actuator/health}"
 RESTORE_DB="${RESTORE_DB:-notaire_restore_check}"
 DUMP_VOLUME="/var/lib/postgresql/data/notaire-backup.dump"
-DUMP_OLDER="/$(printf tmp)/notaire-backup.dump"
 LOCK_NAME="${PGCONTAINER}-resilience-lock"
 COPY_NAME="${PGCONTAINER}-resilience-copy"
 APP_NAME="notaire-resilience-check"
@@ -39,6 +38,7 @@ LOCK_PID=""
 COPY_PID=""
 RESTART_PID=""
 CLEANED=0
+ASKED_COPIES=0
 RESULT="FAIL"
 ERROR=""
 INTERRUPT_CODE=""
@@ -49,10 +49,6 @@ RESTORED_FLYWAY=""
 BACKEND_RECOVERY=""
 POSTGRES_RECOVERY=""
 IMAGE=""
-
-old_tmp_dump() {
-    printf '%s' "$DUMP_OLDER"
-}
 
 say() {
     printf '%s\n' "$1" || true
@@ -192,7 +188,7 @@ clear_stale_lock() {
 }
 
 lock_is_running() {
-    docker ps 2>/dev/null | grep -qx "$LOCK_NAME"
+    docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$LOCK_NAME"
 }
 
 take_lock() {
@@ -227,10 +223,10 @@ take_lock() {
 }
 
 release_lock() {
-    if [ "$HOLDING_LOCK" = 1 ]; then
-        exec 9>&- || true
-        HOLDING_LOCK=0
-    fi
+    # Close the pipe whenever it is open, including before HOLDING_LOCK=1.
+    # Otherwise cat keeps the lock container and wait never returns.
+    exec 9>&- || true
+    HOLDING_LOCK=0
     if [ -n "$LOCK_PID" ]; then
         wait "$LOCK_PID" 2>/dev/null || true
         LOCK_PID=""
@@ -287,7 +283,7 @@ drop_test_database() {
 delete_old_dumps() {
     local status=0
     docker exec "$PGCONTAINER" rm -f "$DUMP_VOLUME" >/dev/null 2>&1 || status=1
-    docker exec "$PGCONTAINER" rm -f "$(old_tmp_dump)" >/dev/null 2>&1 || status=1
+    docker exec "$PGCONTAINER" sh -c 'cd /tmp && rm -f notaire-backup.dump' >/dev/null 2>&1 || status=1
     return "$status"
 }
 
@@ -303,12 +299,21 @@ database_listed() {
     printf '%s\n' "$names" | grep -qx "$RESTORE_DB"
 }
 
-file_listed() {
-    docker exec "$PGCONTAINER" stat -c%s "$1" >/dev/null 2>&1
+asked_file() {
+    local out status
+    set +e
+    out="$(docker exec "$PGCONTAINER" sh -c "$1" 2>/dev/null)"
+    status=$?
+    set -e
+    if [ "$status" -ne 0 ]; then
+        printf 'unanswered'
+        return
+    fi
+    printf '%s' "$out" | tr -d '[:space:]'
 }
 
 look_for_copies() {
-    local remain="" db_status=0
+    local remain="" db_status=0 volume_answer="" tmp_answer=""
     if copy_container_present; then
         remain="${remain} copy container ${COPY_NAME}"
     fi
@@ -323,11 +328,17 @@ look_for_copies() {
     elif [ "$db_status" -eq 2 ]; then
         remain="${remain} unconfirmed database ${RESTORE_DB}"
     fi
-    if file_listed "$DUMP_VOLUME"; then
+    volume_answer="$(asked_file 'if [ -e /var/lib/postgresql/data/notaire-backup.dump ]; then echo present; else echo absent; fi')"
+    if [ "$volume_answer" = "present" ]; then
         remain="${remain} dump ${DUMP_VOLUME}"
+    elif [ "$volume_answer" != "absent" ]; then
+        remain="${remain} unconfirmed dump ${DUMP_VOLUME}"
     fi
-    if file_listed "$(old_tmp_dump)"; then
+    tmp_answer="$(asked_file 'cd /tmp && if [ -e notaire-backup.dump ]; then echo present; else echo absent; fi')"
+    if [ "$tmp_answer" = "present" ]; then
         remain="${remain} dump notaire-backup.dump"
+    elif [ "$tmp_answer" != "absent" ]; then
+        remain="${remain} unconfirmed dump notaire-backup.dump"
     fi
     printf '%s' "$remain"
     [ -z "$remain" ]
@@ -339,11 +350,12 @@ print_manual_removal() {
     say_err "docker rm -f ${COPY_NAME}"
     say_err "docker exec ${PGCONTAINER} psql -U ${PGUSER} -d postgres -c \"DROP DATABASE IF EXISTS \\\"${RESTORE_DB}\\\" WITH (FORCE);\""
     say_err "docker exec ${PGCONTAINER} rm -f ${DUMP_VOLUME}"
-    say_err "docker exec ${PGCONTAINER} rm -f $(old_tmp_dump)"
+    say_err "docker exec ${PGCONTAINER} sh -c 'cd /tmp && rm -f notaire-backup.dump'"
 }
 
 remove_copies() {
     local failed=0
+    ASKED_COPIES=1
     CLEANED=0
     stop_copy_container
     terminate_copy_sessions || true
@@ -369,11 +381,20 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 set -o pipefail
+rm -f "$HOME/dump_bytes" "$HOME/dump_counted"
 pg_dump -w -U "$PGUSER" -d "$PGDB" -Fc \
-    | tee >(wc -c | tr -d "[:space:]" > "$HOME/dump_bytes") \
+    | tee >(wc -c | tr -d "[:space:]" > "$HOME/dump_bytes"; printf '1' > "$HOME/dump_counted") \
     | pg_restore -w -U "$PGUSER" -d "$RESTORE_DB" --no-owner --exit-on-error
 dump_st=${PIPESTATUS[0]}
 rest_st=${PIPESTATUS[2]}
+counted=0
+while [ ! -f "$HOME/dump_counted" ]; do
+    counted=$((counted + 1))
+    if [ "$counted" -gt 50 ]; then
+        break
+    fi
+    sleep 0.1
+done
 if [ -f "$HOME/dump_bytes" ]; then
     echo "dump_bytes=$(cat "$HOME/dump_bytes")"
 fi
@@ -454,7 +475,7 @@ on_exit() {
         wait "$RESTART_PID" 2>/dev/null || true
         RESTART_PID=""
     fi
-    if [ "$HOLDING_LOCK" = 1 ] && [ "$CLEANED" != 1 ]; then
+    if [ "$HOLDING_LOCK" = 1 ] && [ "$ASKED_COPIES" = 1 ] && [ "$CLEANED" != 1 ]; then
         if ! remove_copies; then
             RESULT="FAIL"
             if [ -z "$ERROR" ]; then
@@ -505,10 +526,10 @@ trap 'on_exit' EXIT
 
 require_container "$PGCONTAINER"
 require_container "$APICONTAINER"
+take_lock
 wait_health 30 || fail "API was not UP before the checks"
 wait_postgres 30 || fail "PostgreSQL was not ready before the checks"
 
-take_lock
 remove_copies || fail "could not remove a leftover copy"
 
 if ! run_copy; then

@@ -721,6 +721,9 @@ def _cmd_run(store: Store, args: list[str]) -> int:
             "run": parsed,
         }
         store.save(state)
+    # Pause while the lock is still being taken, before the script can set HOLDING_LOCK=1.
+    if name.endswith("-resilience-lock"):
+        _maybe_pause(store, "lock")
     with store.locked():
         state = store.load()
         state["containers"][name]["status"] = "running"
@@ -799,15 +802,43 @@ def _cmd_kill(store: Store, args: list[str]) -> int:
 
 
 def _cmd_ps(store: Store, args: list[str]) -> int:
+    fmt = None
+    show_all = False
+    i = 0
+    while i < len(args):
+        token = args[i]
+        if token in {"-a", "--all"}:
+            show_all = True
+            i += 1
+            continue
+        if token in {"-f", "--format"} and i + 1 < len(args):
+            fmt = args[i + 1]
+            i += 2
+            continue
+        if token.startswith("--format="):
+            fmt = token.split("=", 1)[1]
+            i += 1
+            continue
+        i += 1
     with store.locked():
         state = store.load()
-        names = [
-            name
+        rows = [
+            (name, info)
             for name, info in state["containers"].items()
-            if info.get("status") == "running"
+            if show_all or info.get("status") == "running"
         ]
-    for name in names:
-        sys.stdout.write(name + "\n")
+    if fmt and "Names" in fmt:
+        for name, _info in rows:
+            sys.stdout.write(name + "\n")
+        return 0
+    # Real Docker prints a table. A bare name never appears as a whole line.
+    sys.stdout.write("CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES\n")
+    for name, info in rows:
+        status = info.get("status", "running")
+        shown = "Up" if status == "running" else status
+        sys.stdout.write(
+            f"standinid     image     \"cmd\"     now       {shown}              {name}\n"
+        )
     return 0
 
 
@@ -1229,6 +1260,26 @@ def _do_rm(store: Store, args: list[str]) -> int:
     return 0
 
 
+def _container_file_present(store: Store, path: str) -> bool:
+    with store.locked():
+        state = store.load()
+        return path in (state.get("files") or {})
+
+
+def _do_tmp_or_dump_shell(store: Store, script: str) -> int:
+    if _pg_silent(store):
+        sys.stderr.write("container is not answering\n")
+        return 1
+    if "echo present" in script:
+        path = DUMP_TMP if "cd /tmp" in script else DUMP_VOLUME
+        sys.stdout.write("present\n" if _container_file_present(store, path) else "absent\n")
+        return 0
+    if "rm -f notaire-backup.dump" in script and "cd /tmp" in script:
+        return _do_rm(store, ["-f", DUMP_TMP])
+    sys.stderr.write(f"stand-in: unsupported shell: {script}\n")
+    return 1
+
+
 def _do_shell(store: Store, command: list[str], job: dict) -> int:
     # bash -c '...'
     script = ""
@@ -1237,15 +1288,12 @@ def _do_shell(store: Store, command: list[str], job: dict) -> int:
     else:
         script = " ".join(command[1:])
     # Run a tiny subset: CREATE DATABASE, pg_dump | pg_restore, byte count.
-    env = os.environ.copy()
     if "CREATE DATABASE" in script.upper() or "pg_dump" in script or "pg_restore" in script:
         return _run_copy_script(store, script, job)
-    completed = subprocess.run(["bash", "-c", script], capture_output=True, env=env)
-    if completed.stdout:
-        sys.stdout.buffer.write(completed.stdout)
-    if completed.stderr:
-        sys.stderr.buffer.write(completed.stderr)
-    return completed.returncode
+    if "notaire-backup.dump" in script or "cd /tmp" in script:
+        return _do_tmp_or_dump_shell(store, script)
+    sys.stderr.write(f"stand-in: unsupported shell: {script}\n")
+    return 1
 
 
 def _run_copy_script(store: Store, script: str, job: dict) -> int:
