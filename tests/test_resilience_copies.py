@@ -78,6 +78,13 @@ def run_script(harness: Harness, extra: dict | None = None, timeout: float = 20)
     )
 
 
+def default_signals() -> None:
+    # A caller that ignores a signal hands that down, and bash cannot trap a
+    # signal it was started ignoring: the check would never hear the interruption.
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_DFL)
+
+
 def start_script(harness: Harness, extra: dict | None = None, close_output: bool = False):
     stdout = subprocess.DEVNULL if close_output else subprocess.PIPE
     stderr = subprocess.DEVNULL if close_output else subprocess.PIPE
@@ -88,6 +95,7 @@ def start_script(harness: Harness, extra: dict | None = None, close_output: bool
         text=True,
         env=harness.env(extra),
         start_new_session=True,
+        preexec_fn=default_signals,
     )
 
 

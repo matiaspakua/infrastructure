@@ -80,6 +80,13 @@ def run(cmd: list[str], timeout: float = 60, check: bool = True, env: dict | Non
     return result
 
 
+def default_signals() -> None:
+    # A caller that ignores a signal hands that down, and bash cannot trap a
+    # signal it was started ignoring: the check would never hear the interruption.
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_DFL)
+
+
 class Lab:
     def __init__(self, tmpfs: str | None = None, seed_rows: int = SEED_ROWS):
         token = f"{os.getpid()}-{int(time.time() * 1000) % 1_000_000}"
@@ -220,6 +227,7 @@ class Lab:
             text=True,
             env=self.env(extra),
             start_new_session=True,
+            preexec_fn=default_signals,
         )
 
     def dump_in_volume(self) -> bool:
