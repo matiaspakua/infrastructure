@@ -263,6 +263,73 @@ class CopiesTest(unittest.TestCase):
                 self.assertEqual(0, again.returncode, again.stdout + again.stderr)
                 self.assertEqual("PASS", result_line(again.stdout), again.stdout + again.stderr)
 
+    def test_interrupted_after_copy_starts_before_cleaned_leaves_no_copy(self):
+        # The copy client starts, then COPY_PID and CLEANED are recorded. A signal
+        # in that window must still FAIL and leave no copy, including a few seconds later.
+        signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        for sig in signals:
+            with self.subTest(sig=sig):
+                self.harness.close()
+                shutil.rmtree(self.root, True)
+                self.root = Path(tempfile.mkdtemp(prefix="resilience-copy-window-"))
+                self.harness = Harness(self.root)
+                self.before = self.harness.app_snapshot()
+                paused = self.root / "copy-window-paused"
+                go = self.root / "copy-window-go"
+                hook = self.root / "copy-window-hook.sh"
+                hook.write_text(
+                    "\n".join(
+                        [
+                            "_nota20_in_debug=0",
+                            "_nota20_copy_window() {",
+                            '  [ "$_nota20_in_debug" = 1 ] && return 0',
+                            '  case "$BASH_COMMAND" in',
+                            "    COPY_PID=\\$*)",
+                            "      _nota20_in_debug=1",
+                            '      printf paused > "$RESILIENCE_COPY_WINDOW"',
+                            '      while [ ! -f "$RESILIENCE_COPY_WINDOW_GO" ]; do sleep 0.02; done',
+                            "      _nota20_in_debug=0",
+                            "      ;;",
+                            "  esac",
+                            "  return 0",
+                            "}",
+                            "set -T",
+                            "trap '_nota20_copy_window' DEBUG",
+                            "",
+                        ]
+                    ),
+                    encoding="utf-8",
+                )
+                proc = start_script(
+                    self.harness,
+                    extra={
+                        "BASH_ENV": str(hook),
+                        "RESILIENCE_COPY_WINDOW": str(paused),
+                        "RESILIENCE_COPY_WINDOW_GO": str(go),
+                    },
+                )
+                deadline = time.time() + 8
+                while time.time() < deadline and not paused.is_file():
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.02)
+                if not paused.is_file():
+                    go.write_text("go", encoding="utf-8")
+                    finish(proc)
+                    self.fail("the check never reached the window after the copy client started")
+                os.kill(proc.pid, sig)
+                time.sleep(0.05)
+                go.write_text("go", encoding="utf-8")
+                code, out, err = finish(proc, timeout=8)
+                text = out + err
+                self.assertNotEqual("PASS", result_line(out), f"copy window {sig}: said PASS\n{text}")
+                self.assertEqual("FAIL", result_line(out), f"copy window {sig}: no FAIL line\n{text}")
+                self.assertNotEqual(0, code, f"copy window {sig}: exit 0 after interruption")
+                self.assert_no_copy(f"copy window {sig}")
+                time.sleep(3)
+                self.assert_no_copy(f"copy window {sig}, a few seconds later")
+                self.assert_app_untouched(f"copy window {sig}")
+
     def _interrupt_once(self, step: str, sig: int, target: str, close_output: bool):
         self.harness.close()
         shutil.rmtree(self.root, True)

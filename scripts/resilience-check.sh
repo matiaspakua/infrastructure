@@ -36,6 +36,7 @@ WORKDIR=""
 HOLDING_LOCK=0
 LOCK_PID=""
 COPY_PID=""
+COPY_STARTING=0
 RESTART_PID=""
 CLEANED=0
 ASKED_COPIES=0
@@ -412,6 +413,10 @@ EOF
 
 run_copy() {
     local status
+    # A leftover cleanup left CLEANED=1. Mark the copy unfinished before the
+    # client starts, and keep an interrupt from exiting until COPY_PID is known.
+    CLEANED=0
+    COPY_STARTING=1
     set -m
     docker run --pull never \
         --network "container:${PGCONTAINER}" \
@@ -429,8 +434,11 @@ run_copy() {
         bash -c "$(copy_inner_script)" \
         >"$WORKDIR/copy.out" 2>"$WORKDIR/copy.err" 9>&- &
     COPY_PID=$!
-    CLEANED=0
     set +m
+    COPY_STARTING=0
+    if [ -n "$INTERRUPT_CODE" ]; then
+        exit "$INTERRUPT_CODE"
+    fi
     wait "$COPY_PID"
     status=$?
     COPY_PID=""
@@ -463,6 +471,11 @@ on_interrupt() {
     INTERRUPT_CODE="$code"
     RESULT="FAIL"
     ERROR="interrupted"
+    # The copy client may already be running while COPY_PID is still empty.
+    # Leave now and the exit path cannot wait for that client.
+    if [ "$COPY_STARTING" = 1 ]; then
+        return 0
+    fi
     exit "$code"
 }
 
