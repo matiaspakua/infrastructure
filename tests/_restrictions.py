@@ -828,24 +828,54 @@ class RestrictionPageTest(unittest.TestCase):
             "undo must give the command that points the previous release at the nested folder",
         )
 
-    def test_page_undo_sets_the_nested_folder_before_the_previous_database_starts(self):
+    def test_page_undo_applies_the_previous_release_without_starting_the_database(self):
         text = page_text()
         undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
         self.assertTrue(undo, "the operation page must describe how to undo")
         lowered = undo.lower()
-        set_at = undo.find("PGDATA=/var/lib/postgresql/data/pgdata")
-        apply_at = lowered.find("apply the previous overlay")
-        self.assertGreaterEqual(set_at, 0, "undo must point the previous release at the nested folder")
-        self.assertGreaterEqual(apply_at, 0, "undo must apply the previous overlay")
+        apply_at = lowered.find("kubectl apply")
+        set_at = undo.find("kubectl -n notaire set env deploy/postgres PGDATA=")
+        start_at = -1
+        for marker in ("--replicas=1", "replicas: 1", "replicas=1"):
+            found = lowered.find(marker, set_at if set_at >= 0 else 0)
+            if found >= 0 and (start_at < 0 or found < start_at):
+                start_at = found
+        self.assertGreaterEqual(
+            apply_at,
+            0,
+            "undo must give the command that applies the previous overlay",
+        )
+        self.assertGreaterEqual(
+            set_at,
+            0,
+            "undo must give the command that points the previous release at the nested folder",
+        )
+        apply_window = lowered[max(0, apply_at - 1200) : apply_at + 120]
+        self.assertTrue(
+            "without starting" in apply_window
+            or "replicas=0" in apply_window
+            or "replicas: 0" in apply_window
+            or '["replicas"] = 0' in apply_window
+            or "replicas\"] = 0" in apply_window,
+            "the previous overlay must be applied without starting the database: "
+            + apply_window,
+        )
+        self.assertLess(
+            apply_at,
+            set_at,
+            "apply must keep the database stopped until the nested folder is set: "
+            + undo,
+        )
+        self.assertGreaterEqual(
+            start_at,
+            0,
+            "undo must start the previous database only after the nested folder is set",
+        )
         self.assertLess(
             set_at,
-            apply_at,
-            "the page must set the nested folder before the previous overlay is applied",
-        )
-        self.assertIn(
-            "before",
-            lowered,
-            "the page must say the nested folder is set before the previous database starts",
+            start_at,
+            "the previous database must not start before the nested folder is kept: "
+            + undo,
         )
 
     def test_page_undo_folder_question_takes_names_from_the_running_database(self):

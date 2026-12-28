@@ -298,17 +298,34 @@ kubectl -n notaire scale deploy/postgres deploy/backend deploy/frontend deploy/r
 kubectl -n notaire wait --for=delete pod --all --timeout=180s
 ```
 
+Apply the previous overlay without the placeholder Secret, and without starting
+the database. The previous release has `replicas: 1` and no `PGDATA`, so the
+rendered postgres Deployment must keep `replicas: 0` until the nested folder is
+set:
+
+```bash
+kustomize build path/to/previous/deploy/kustomize/overlays/staging > rendered-undo.yaml
+python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-undo.yaml")) if d]; kept=[d for d in docs if not (d.get("kind")=="Secret" and (d.get("metadata") or {}).get("name")=="notaire-secrets")]; yaml.safe_dump_all(kept, open("rendered-undo-no-secret.yaml","w"), sort_keys=False)'
+python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-undo-no-secret.yaml")) if d];
+for d in docs:
+    if d.get("kind")=="Deployment" and (d.get("metadata") or {}).get("name")=="postgres":
+        d.setdefault("spec", {})["replicas"] = 0
+yaml.safe_dump_all(docs, open("rendered-undo-stopped.yaml","w"), sort_keys=False)'
+kubectl apply -f rendered-undo-stopped.yaml
+```
+
 If the folder answer was `/var/lib/postgresql/data/pgdata`, point the previous
-release at that nested folder while the services are still stopped, before the
-previous database starts:
+release at that nested folder while the database is still stopped:
 
 ```bash
 kubectl -n notaire set env deploy/postgres PGDATA=/var/lib/postgresql/data/pgdata
 ```
 
-Then apply the previous overlay without the placeholder Secret. If that apply
-replaces the nested-folder setting, set `PGDATA` again while postgres is still
-stopped, before the previous database starts.
+Then start the previous database:
+
+```bash
+kubectl -n notaire scale deploy/postgres --replicas=1
+```
 
 4. Reach the app only through the reverse-proxy LoadBalancer. A published image
    does **not** mean the cluster was updated: apply is a separate manual step.
