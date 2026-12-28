@@ -247,6 +247,19 @@ class ClusterCheckCaseTest(unittest.TestCase):
             self.assertIn("backend", output)
             self.assertNotIn("PASS", output)
 
+    def test_nested_copy_reads_the_infrastructure_git_history(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp), not_ready="backend")
+            result = run_check(harness)
+            output = result.stdout + result.stderr
+            self.assertNotIn(
+                "previous release",
+                output,
+                "the check must find infra-v1.1.2 in the infrastructure git history: "
+                + output,
+            )
+            self.assertEqual(result.returncode, FAIL, output)
+
     def test_restart_is_a_named_fail(self):
         with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
             harness = FakeCluster(Path(tmp), restart="frontend")
