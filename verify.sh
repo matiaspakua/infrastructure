@@ -29,4 +29,5 @@ python3 tests/test_verify_signals.py
 python3 tests/test_platform_cycle.py
 python3 tests/test_gate_tmpdir.py
 python3 tests/test_resilience_copies.py
+python3 tests/test_incident_runbook.py
 python3 tests/resilience_docker.py

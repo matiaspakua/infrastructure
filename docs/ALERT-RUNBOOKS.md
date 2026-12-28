@@ -55,14 +55,16 @@ password is still being guessed.
 **Meaning:** `up{job="notaire-backend"}` has been 0 for 1 minute. Prometheus
 cannot scrape the API.
 
-**Check:** `curl -u "$ACTUATOR_USER:$ACTUATOR_PASSWORD" http://localhost:8080/actuator/prometheus`
-and `curl http://localhost:8080/actuator/health`. Then
+**Check:** the target's state and error at `http://localhost:9090/targets`,
+then `curl -fsS http://localhost/actuator/health`. Then
 `docker logs notary-backend --tail 200`.
 
-**Mitigate:** `docker restart notary-backend` and wait until the health curl
-returns `"status":"UP"`. If the scrape is 401, the API and Prometheus disagree
-on `ACTUATOR_PASSWORD`: recreate the API so it reloads `.env`, then recreate
-Prometheus so it reloads the secret files.
+**Mitigate:** `docker compose -f docker-compose.prod.yml --env-file .env restart backend`
+and wait until the health curl through port 80 returns `"status":"UP"`. If the
+scrape is 401, the API and Prometheus disagree on `ACTUATOR_PASSWORD`:
+`docker compose -f docker-compose.prod.yml --env-file .env up -d --force-recreate backend`,
+then recreate Prometheus so it reloads the secret files. Full recovery steps
+are in the incident runbook.
 
 ## ServiceDown
 
@@ -105,8 +107,9 @@ limit is a capacity change, not the first restart.
 **Check:** `http://localhost:9090/targets`.
 
 **Mitigate:** Restart that container. A target that is down because the
-application network is missing is fixed by starting the application first
-(`bash workspace/stack/start.sh`), then `bash scripts/start-infra.sh`.
+application network is missing is fixed by
+`docker compose -f docker-compose.prod.yml --env-file .env up -d`, then
+`bash infra/scripts/start-infra.sh`.
 
 ## HighHttp5xxRatio
 
@@ -186,6 +189,7 @@ under 10% free for 10 minutes.
 **Check:** `df -h` on the host. The alert labels carry `mountpoint` and
 `device`.
 
-**Mitigate:** `docker system df` and remove unused images and volumes that
-are not `postgres_data`. Do not delete `postgres_data` to clear the page.
-A backup dump belongs in `/tmp` or another volume, not in the database volume.
+**Mitigate:** `docker system df`, then `docker image prune` and
+`docker builder prune`. Look for large logs. Do not remove a volume, a
+stopped container, or the image a rollback needs. A backup dump belongs in
+`/tmp`, not in the database volume.

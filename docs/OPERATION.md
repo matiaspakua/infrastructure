@@ -147,6 +147,8 @@ the commands in that report have been run. It copies measured numbers only.
 
 ## Manifest validation
 
+A pod restart loses the database (#2489). This installation must not hold an office's data.
+
 ```bash
 bash scripts/validate-manifests.sh
 ```
@@ -206,6 +208,8 @@ k6 run -e BASE_URL=http://localhost:8080 -e ADMIN_USER=admin -e ADMIN_PASSWORD=a
 ```
 
 ## Staging deployment (Kustomize)
+
+A pod restart loses the database (#2489). This installation must not hold an office's data.
 
 Needs `kustomize` v5+ and a Kubernetes cluster (not provided here).
 
@@ -365,10 +369,12 @@ kubectl -n notaire scale deploy/postgres --replicas=1
 
 ## Troubleshooting
 
-**Prometheus cannot scrape the backend** — check `curl http://localhost:8080/actuator/health`,
-the targets page http://localhost:9090/targets, and
-`curl -u $ACTUATOR_USER:$ACTUATOR_PASSWORD http://localhost:8080/actuator/prometheus`;
-confirm the container shares the application network.
+**Prometheus cannot scrape the backend** — on a development installation, check
+`curl http://localhost:8080/actuator/health` and
+`curl -u $ACTUATOR_USER:$ACTUATOR_PASSWORD http://localhost:8080/actuator/prometheus`.
+On production, follow the BackendDown alert: health goes through port 80.
+The targets page is http://localhost:9090/targets. Confirm the container shares
+the application network.
 
 **Loki receives no logs** — `curl http://localhost:3100/ready`,
 `docker logs devsecops-promtail`, and check the Promtail mounts.
@@ -381,8 +387,9 @@ confirm the container shares the application network.
 exporter credentials against Flyway V12, and the queries in
 `observability/prometheus/postgres_exporter.yml`.
 
-**"Application network not found"** — start the application first
-(`bash workspace/stack/start.sh`).
+**"Application network not found"** — start the application first. An office
+uses `docker compose -f docker-compose.prod.yml --env-file .env up -d --build`.
+Development uses `bash workspace/stack/start.sh`.
 
 ### Constrained hosts and cloud sandboxes
 
