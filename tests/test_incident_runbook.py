@@ -34,16 +34,56 @@ ALLOW_VOLUME = {
 }
 
 
-def tracked(pattern: str) -> list[str]:
-    result = subprocess.run(
-        ["git", "ls-files", pattern],
+WALK_SKIP_NAMES = {".git", "node_modules", "__pycache__", ".remember"}
+
+
+def listed_files(pattern: str | None = None) -> list[str]:
+    """Tracked files when this folder is its own git checkout; otherwise walk it.
+
+    A factory line may hold infra/ as a plain folder, so git walks up to the
+    adopter and ls-files lists nothing inside the nested tree.
+    """
+    toplevel = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
         cwd=INFRA,
         capture_output=True,
         text=True,
         check=True,
-    )
+    ).stdout.strip()
+    if Path(toplevel).resolve() == INFRA.resolve():
+        command = ["git", "ls-files", "-z"]
+        if pattern:
+            command.append(pattern)
+        out = subprocess.run(
+            command,
+            cwd=INFRA,
+            capture_output=True,
+            check=True,
+        ).stdout.decode("utf-8")
+        names = [path for path in out.split("\0") if path]
+    else:
+        names = []
+        for path in INFRA.rglob("*"):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(INFRA)
+            if any(part in WALK_SKIP_NAMES for part in relative.parts):
+                continue
+            posix = relative.as_posix()
+            if posix == ".aisdlc/changes" or posix.startswith(".aisdlc/changes/"):
+                continue
+            if pattern and not Path(posix).match(pattern):
+                continue
+            names.append(posix)
+        names.sort()
+    if not names:
+        raise AssertionError("listed no files under the infrastructure folder")
+    return names
+
+
+def tracked(pattern: str) -> list[str]:
     pages = []
-    for line in result.stdout.splitlines():
+    for line in listed_files(pattern):
         if line in SKIP_FILES:
             continue
         if any(line.startswith(prefix) for prefix in SKIP_PREFIXES):
@@ -202,14 +242,7 @@ class IncidentRunbookTest(unittest.TestCase):
 
     def test_scripts_that_remove_volumes_name_their_own_project(self) -> None:
         offenders = []
-        listed = subprocess.run(
-            ["git", "ls-files"],
-            cwd=INFRA,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        for relative in listed.stdout.splitlines():
+        for relative in listed_files():
             path = INFRA / relative
             if path.suffix not in {".sh", ".py"}:
                 continue
