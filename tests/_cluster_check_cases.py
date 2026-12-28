@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Cluster check with fake kind, kubectl and docker (#2641, NOTA-22).
+
+Imported by test_staging_kustomize.py. A missing check is a fail, never a skip.
+PASS is 0, FAIL is 1, NOT RUN is 2.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import stat
+import subprocess
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+
+from _layout import INFRA
+
+INFRA = Path(INFRA)
+SCRIPT = INFRA / "scripts" / "cluster_check.py"
+PASS = 0
+FAIL = 1
+NOT_RUN = 2
+SECRET_MARK = "nota22-secret-must-never-print"
+
+
+def write_executable(path: Path, body: str) -> None:
+    path.write_text(body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+class FakeCluster:
+    """Stand-in tools on PATH. The real kustomize stays reachable."""
+
+    def __init__(self, root: Path, **flags):
+        self.root = root
+        self.bin = root / "bin"
+        self.log = root / "calls.log"
+        self.state = root / "state"
+        self.user_kube = root / "user-kubeconfig"
+        self.bin.mkdir()
+        self.state.mkdir()
+        self.log.write_text("", encoding="utf-8")
+        self.user_kube.write_text("user-context-must-not-be-read\n", encoding="utf-8")
+        self.flags = {
+            "not_ready": flags.get("not_ready", ""),
+            "restart": flags.get("restart", ""),
+            "refused": flags.get("refused", ""),
+            "delete_fails": "1" if flags.get("delete_fails") else "",
+            "hold": "1" if flags.get("hold") else "",
+        }
+        self._write_tools()
+
+    def _write_tools(self) -> None:
+        common = textwrap.dedent(
+            f"""\
+            #!/usr/bin/env python3
+            import os, sys, time
+            from pathlib import Path
+            LOG = Path({str(self.log)!r})
+            STATE = Path({str(self.state)!r})
+            USER_KUBE = {str(self.user_kube)!r}
+            FLAGS = {self.flags!r}
+            SECRET_MARK = {SECRET_MARK!r}
+
+            def record(kind):
+                kube = os.environ.get("KUBECONFIG", "")
+                with LOG.open("a", encoding="utf-8") as handle:
+                    handle.write(kind + " KUBECONFIG=" + kube + " " + " ".join(sys.argv[1:]) + "\\n")
+                if kube == USER_KUBE or (kube == "" and os.environ.get("FAKE_EXPECT_OWN_KUBE") == "1"):
+                    (STATE / "used-user-context").write_text(kube or "default", encoding="utf-8")
+            """
+        )
+        write_executable(
+            self.bin / "kind",
+            common
+            + textwrap.dedent(
+                """\
+                record("kind")
+                args = sys.argv[1:]
+                cluster = STATE / "cluster"
+                if args[:2] == ["create", "cluster"]:
+                    name = "kind"
+                    if "--name" in args:
+                        name = args[args.index("--name") + 1]
+                    cluster.write_text(name, encoding="utf-8")
+                    if FLAGS["hold"]:
+                        (STATE / "holding").write_text("1", encoding="utf-8")
+                        time.sleep(30)
+                    sys.exit(0)
+                if args[:2] == ["delete", "cluster"]:
+                    if FLAGS["delete_fails"]:
+                        sys.stderr.write("could not delete cluster\\n")
+                        sys.exit(1)
+                    if cluster.exists():
+                        cluster.unlink()
+                    sys.exit(0)
+                if args[:2] == ["get", "clusters"]:
+                    if cluster.exists():
+                        sys.stdout.write(cluster.read_text(encoding="utf-8"))
+                    sys.exit(0)
+                sys.exit(0)
+                """
+            ),
+        )
+        write_executable(
+            self.bin / "docker",
+            common
+            + textwrap.dedent(
+                """\
+                record("docker")
+                sys.exit(0)
+                """
+            ),
+        )
+        write_executable(
+            self.bin / "kubectl",
+            common
+            + textwrap.dedent(
+                """\
+                record("kubectl")
+                args = sys.argv[1:]
+                joined = " ".join(args)
+                stdin = ""
+                if not sys.stdin.isatty():
+                    stdin = sys.stdin.read()
+                    if stdin:
+                        (STATE / "apply-stdin").write_text(stdin, encoding="utf-8")
+                        if SECRET_MARK in stdin or "stringData" in stdin or "POSTGRES_PASSWORD" in stdin:
+                            (STATE / "secret-seen").write_text("1", encoding="utf-8")
+                if "logs" in args:
+                    service = FLAGS["refused"] or "backend"
+                    if FLAGS["refused"]:
+                        sys.stdout.write(service + " Read-only file system\\n")
+                    sys.exit(0)
+                if "get" in args and ("pod" in joined or "pods" in joined or "deploy" in joined):
+                    not_ready = FLAGS["not_ready"]
+                    restart = FLAGS["restart"]
+                    ready = "False" if not_ready else "True"
+                    restarts = "1" if restart else "0"
+                    name = not_ready or restart or "backend"
+                    sys.stdout.write(
+                        '{"items":[{"metadata":{"name":"%s-0","labels":{"app":"%s"}},'
+                        '"status":{"phase":"Running","containerStatuses":[{'
+                        '"name":"%s","ready":%s,"restartCount":%s,'
+                        '"state":{"running":{}}}]}}]}\\n'
+                        % (name, name, name, "false" if not_ready else "true", restarts)
+                    )
+                    sys.exit(0)
+                if "wait" in args or "rollout" in args:
+                    if FLAGS["not_ready"]:
+                        sys.stderr.write(FLAGS["not_ready"] + " is not ready\\n")
+                        sys.exit(1)
+                    sys.exit(0)
+                if "exec" in args:
+                    if "/proc/1/status" in joined:
+                        sys.stdout.write("Uid:\\t1000\\t1000\\t1000\\t1000\\nCapEff:\\t0000000000000000\\nNoNewPrivs:\\t1\\nSeccomp:\\t2\\n")
+                    elif "touch" in joined or "write" in joined:
+                        sys.exit(0)
+                    sys.exit(0)
+                sys.exit(0)
+                """
+            ),
+        )
+
+    def env(self, extra: dict | None = None, hide: tuple[str, ...] = ()) -> dict:
+        env = os.environ.copy()
+        path = [str(self.bin)]
+        for item in env.get("PATH", "").split(os.pathsep):
+            name = Path(item).name
+            if name:
+                path.append(item)
+        env["PATH"] = os.pathsep.join(path)
+        if hide:
+            kept = []
+            for item in env["PATH"].split(os.pathsep):
+                if any((Path(item) / tool).exists() and tool in hide for tool in hide):
+                    # Drop directories that provide a hidden tool, except our fake bin
+                    # after we also remove the fake itself below.
+                    if Path(item) == self.bin:
+                        kept.append(item)
+                    continue
+                kept.append(item)
+            env["PATH"] = os.pathsep.join(kept)
+            for tool in hide:
+                fake = self.bin / tool
+                if fake.exists():
+                    fake.unlink()
+        env["KUBECONFIG"] = str(self.user_kube)
+        env["FAKE_EXPECT_OWN_KUBE"] = "1"
+        env["BACKEND_IMAGE"] = "notaire-backend:local"
+        env["FRONTEND_IMAGE"] = "notaire-frontend:local"
+        env["TMPDIR"] = str(self.root / "tmp")
+        Path(env["TMPDIR"]).mkdir(exist_ok=True)
+        if extra:
+            env.update(extra)
+        return env
+
+    def calls(self) -> str:
+        return self.log.read_text(encoding="utf-8")
+
+    def used_user_context(self) -> bool:
+        return (self.state / "used-user-context").is_file()
+
+    def cluster_name(self) -> str | None:
+        path = self.state / "cluster"
+        if path.is_file():
+            return path.read_text(encoding="utf-8").strip()
+        return None
+
+
+def require_script() -> None:
+    if not SCRIPT.is_file():
+        raise AssertionError(
+            "cluster check does not exist: scripts/cluster_check.py"
+        )
+
+
+def run_check(harness: FakeCluster, extra_args: list[str] | None = None, hide=(), timeout=20):
+    require_script()
+    command = ["python3", str(SCRIPT), "--quiet-minutes", "0"]
+    if extra_args:
+        command.extend(extra_args)
+    return subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=harness.env(hide=hide),
+        cwd=str(INFRA),
+    )
+
+
+class ClusterCheckCaseTest(unittest.TestCase):
+    """Scenario 11: FAIL names the service; no cluster is NOT RUN, never PASS."""
+
+    def test_service_not_ready_is_a_named_fail(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp), not_ready="backend")
+            result = run_check(harness)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, FAIL, output)
+            self.assertIn("FAIL", output)
+            self.assertIn("backend", output)
+            self.assertNotIn("PASS", output)
+
+    def test_restart_is_a_named_fail(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp), restart="frontend")
+            result = run_check(harness)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, FAIL, output)
+            self.assertIn("FAIL", output)
+            self.assertIn("frontend", output)
+            self.assertNotIn("PASS", output)
+
+    def test_refused_write_is_a_named_fail(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp), refused="reverse-proxy")
+            result = run_check(harness)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, FAIL, output)
+            self.assertIn("FAIL", output)
+            self.assertIn("reverse-proxy", output)
+            self.assertNotIn("PASS", output)
+
+    def test_no_cluster_is_not_run(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp))
+            result = run_check(harness, hide=("kind",))
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, NOT_RUN, output)
+            self.assertRegex(output, r"NOT RUN:")
+            self.assertNotIn("PASS", output)
+            self.assertNotEqual(result.returncode, PASS)
+            self.assertNotEqual(result.returncode, FAIL)
+
+    def test_cluster_is_removed_on_every_ending(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp), not_ready="postgres")
+            result = run_check(harness)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, FAIL, output)
+            self.assertIn("kind delete cluster", harness.calls())
+            self.assertIsNone(harness.cluster_name(), "cluster left after FAIL: " + output)
+
+        with tempfile.TemporaryDirectory(prefix="nota22-signal-") as tmp:
+            harness = FakeCluster(Path(tmp), hold=True)
+            require_script()
+            process = subprocess.Popen(
+                ["python3", str(SCRIPT), "--quiet-minutes", "0"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=harness.env(),
+                cwd=str(INFRA),
+            )
+            deadline = time.time() + 10
+            while time.time() < deadline and "kind create cluster" not in harness.calls():
+                time.sleep(0.05)
+            process.send_signal(signal.SIGTERM)
+            try:
+                process.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                self.fail("cluster check ignored SIGTERM")
+            self.assertIn("kind delete cluster", harness.calls())
+            self.assertIsNone(harness.cluster_name(), "cluster left after SIGTERM")
+
+    def test_cluster_left_behind_is_a_fail(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp), delete_fails=True)
+            result = run_check(harness)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, FAIL, output)
+            name = harness.cluster_name() or "cluster"
+            self.assertIn("FAIL", output)
+            self.assertTrue(
+                name in output or "cluster" in output.lower(),
+                "a cluster that cannot be removed must be named: " + output,
+            )
+            self.assertNotIn("PASS", output)
+
+    def test_user_context_is_never_used(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp), not_ready="backend")
+            result = run_check(harness)
+            output = result.stdout + result.stderr
+            self.assertFalse(
+                harness.used_user_context(),
+                "the check read the user's kubeconfig: " + harness.calls(),
+            )
+            self.assertIn("KUBECONFIG=", harness.calls())
+            self.assertNotIn(str(harness.user_kube), harness.calls())
+            self.assertNotEqual(result.returncode, PASS, output)
+
+    def test_secret_is_never_printed(self):
+        with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
+            harness = FakeCluster(Path(tmp), not_ready="backend")
+            result = run_check(harness)
+            output = result.stdout + result.stderr
+            stdin_path = harness.state / "apply-stdin"
+            self.assertTrue(
+                stdin_path.is_file(),
+                "the check must create the throwaway Secret on standard input",
+            )
+            stdin = stdin_path.read_text(encoding="utf-8")
+            self.assertNotIn("PLACEHOLDER_SET_AT_APPLY_TIME", stdin)
+            for line in stdin.splitlines():
+                if ":" not in line:
+                    continue
+                value = line.split(":", 1)[1].strip().strip("\"'")
+                if len(value) >= 8:
+                    self.assertNotIn(value, output, "a Secret value was printed")
+            self.assertNotIn(SECRET_MARK, output)
+            self.assertNotEqual(result.returncode, PASS, output)

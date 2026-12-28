@@ -389,5 +389,14 @@ class StagingKustomizeTest(unittest.TestCase):
         )
 
 
+def load_tests(loader, standard_tests, pattern):
+    """verify.sh runs this file; the restriction cases live beside it."""
+    suite = unittest.TestSuite()
+    suite.addTests(standard_tests)
+    suite.addTests(loader.loadTestsFromName("_restrictions"))
+    suite.addTests(loader.loadTestsFromName("_cluster_check_cases"))
+    return suite
+
+
 if __name__ == "__main__":
     unittest.main()
