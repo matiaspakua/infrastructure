@@ -300,13 +300,29 @@ kubectl -n notaire wait --for=delete pod --all --timeout=180s
 
 Apply the previous overlay without the placeholder Secret, and without starting
 the database. The previous release is `infra-v1.1.2`. Obtain its manifests from
-this repository, then render the staging overlay. The previous release has
+the infrastructure repository, then render the staging overlay. From the
+co-located root that repository is the `infra` submodule. From a standalone
+infrastructure clone it is this repository. The previous release has
 `replicas: 1` and no `PGDATA`, so the rendered postgres Deployment must keep
 `replicas: 0` until the nested folder is set:
+
+From the co-located root:
+
+```bash
+mkdir -p previous-release
+git --git-dir="$(git rev-parse --git-path modules/infra)" archive infra-v1.1.2 deploy/kustomize | tar -x -C previous-release
+```
+
+From a standalone infrastructure clone:
 
 ```bash
 mkdir -p previous-release
 git archive infra-v1.1.2 deploy/kustomize | tar -x -C previous-release
+```
+
+Then render the staging overlay and apply it:
+
+```bash
 kustomize build previous-release/deploy/kustomize/overlays/staging > rendered-undo.yaml
 python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-undo.yaml")) if d]; kept=[d for d in docs if not (d.get("kind")=="Secret" and (d.get("metadata") or {}).get("name")=="notaire-secrets")]; yaml.safe_dump_all(kept, open("rendered-undo-no-secret.yaml","w"), sort_keys=False)'
 python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-undo-no-secret.yaml")) if d];

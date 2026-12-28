@@ -886,10 +886,15 @@ class RestrictionPageTest(unittest.TestCase):
         self.assertTrue(match, "undo must render the previous overlay")
         render_rel = match.group(1)
         written = INFRA / render_rel
-        obtain = re.search(
-            r"git archive\s+(\S+)\s+deploy/kustomize\s*\|\s*tar -x -C\s+(\S+)",
+        colocated = re.search(
+            r'git --git-dir="\$\(git rev-parse --git-path modules/infra\)" archive\s+(\S+)\s+deploy/kustomize\s*\|\s*tar -x -C\s+(\S+)',
             undo,
         )
+        standalone = re.search(
+            r"(?m)^git archive\s+(\S+)\s+deploy/kustomize\s*\|\s*tar -x -C\s+(\S+)",
+            undo,
+        )
+        obtain = colocated if ADOPTER_CHECKOUT else standalone
         self.assertTrue(
             written.is_dir()
             or (
@@ -905,33 +910,91 @@ class RestrictionPageTest(unittest.TestCase):
             "undo must name the previous release",
         )
         self.assertTrue(
-            obtain,
-            "undo must give the command that obtains the previous release",
+            colocated,
+            "undo must obtain the previous release from the infrastructure repository at the co-located root",
+        )
+        self.assertTrue(
+            standalone,
+            "undo must obtain the previous release from the infrastructure repository in a standalone clone",
         )
         self.assertEqual(
-            obtain.group(1),
+            colocated.group(1),
             "infra-v1.1.2",
             "undo must obtain the previous release infra-v1.1.2",
         )
-        extract_rel = obtain.group(2)
+        self.assertEqual(
+            standalone.group(1),
+            "infra-v1.1.2",
+            "undo must obtain the previous release infra-v1.1.2",
+        )
+        extract_rel = obtain.group(2) if obtain else "previous-release"
         if written.is_dir():
             render_dir = written
         else:
+            if ADOPTER_CHECKOUT:
+                obtain_cwd = REPO_ROOT
+                infra_git = subprocess.run(
+                    ["git", "rev-parse", "--git-path", "modules/infra"],
+                    cwd=str(obtain_cwd),
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    infra_git.returncode,
+                    0,
+                    "the obtain cannot see the previous release: "
+                    + (infra_git.stderr or infra_git.stdout or "").strip(),
+                )
+                git_dir = infra_git.stdout.strip()
+                history_cmd = [
+                    "git",
+                    "--git-dir",
+                    git_dir,
+                    "rev-parse",
+                    "--verify",
+                    "infra-v1.1.2^{commit}",
+                ]
+                archive_cmd = [
+                    "git",
+                    "--git-dir",
+                    git_dir,
+                    "archive",
+                    "infra-v1.1.2",
+                    "deploy/kustomize",
+                ]
+            else:
+                obtain_cwd = INFRA
+                history_cmd = [
+                    "git",
+                    "rev-parse",
+                    "--verify",
+                    "infra-v1.1.2^{commit}",
+                ]
+                archive_cmd = [
+                    "git",
+                    "archive",
+                    "infra-v1.1.2",
+                    "deploy/kustomize",
+                ]
             history = subprocess.run(
-                ["git", "rev-parse", "--verify", "infra-v1.1.2^{commit}"],
-                cwd=str(INFRA),
+                history_cmd,
+                cwd=str(obtain_cwd),
                 capture_output=True,
                 text=True,
             )
-            if history.returncode != 0:
-                return
+            self.assertEqual(
+                history.returncode,
+                0,
+                "the obtain cannot see the previous release: "
+                + (history.stderr or history.stdout or "").strip(),
+            )
             work = Path(tempfile.mkdtemp(prefix="nota22-undo-page-"))
             self.addCleanup(shutil.rmtree, work, True)
             extract = work / extract_rel
             extract.mkdir(parents=True)
             archive = subprocess.run(
-                ["git", "archive", "infra-v1.1.2", "deploy/kustomize"],
-                cwd=str(INFRA),
+                archive_cmd,
+                cwd=str(obtain_cwd),
                 capture_output=True,
             )
             self.assertEqual(
