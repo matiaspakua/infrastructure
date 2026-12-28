@@ -94,7 +94,7 @@ shipped; use `bash workspace/stack/start.sh` for centralized logs.
 
 | Artifact | Definition |
 |----------|-----------|
-| `kustomize/base` | postgres, backend, frontend, reverse-proxy — the same four services as the application's `docker-compose.prod.yml`; no pgAdmin; secrets are placeholders |
+| `kustomize/base` | postgres, backend, frontend, reverse-proxy — the same four services as the application's `docker-compose.prod.yml`; no pgAdmin; secrets are placeholders; each service runs as a user that is not root, on a read-only file system, with no extra privileges |
 | `kustomize/overlays/staging` | GHCR SHA image tags and `environment: staging` labels |
 | `kustomize/base/nginx.conf` | the **only** reverse-proxy config; Kustomize builds the ConfigMap from it and `docker-compose.prod.yml` mounts the same file |
 

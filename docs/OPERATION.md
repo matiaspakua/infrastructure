@@ -229,16 +229,135 @@ Needs `kustomize` v5+ and a Kubernetes cluster (not provided here).
      --from-literal=ACTUATOR_USER=... --from-literal=ACTUATOR_PASSWORD=... \
      --from-literal=APP_ADMIN_USER=... --from-literal=APP_ADMIN_PASSWORD=... \
      --from-literal=POSTGRES_EXPORTER_USER=... --from-literal=POSTGRES_EXPORTER_PASSWORD=... \
+     --from-literal=NOTAIRE_MFA_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
      --dry-run=client -o yaml | kubectl apply -f -
    ```
 
-3. Render, validate and apply:
+3. Render, validate and apply. Leave the placeholder Secret out of the apply,
+   so the real Secret is not overwritten:
 
 ```bash
 bash scripts/validate-manifests.sh
-kustomize build deploy/kustomize/overlays/staging | kubectl apply -f -
-kustomize build deploy/kustomize/overlays/prod | kubectl apply -f -
+kustomize build deploy/kustomize/overlays/staging > rendered-staging.yaml
+python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-staging.yaml")) if d]; kept=[d for d in docs if not (d.get("kind")=="Secret" and (d.get("metadata") or {}).get("name")=="notaire-secrets")]; yaml.safe_dump_all(kept, open("rendered-staging-no-secret.yaml","w"), sort_keys=False)'
+kubectl apply -f rendered-staging-no-secret.yaml
+kustomize build deploy/kustomize/overlays/prod > rendered-prod.yaml
+python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-prod.yaml")) if d]; kept=[d for d in docs if not (d.get("kind")=="Secret" and (d.get("metadata") or {}).get("name")=="notaire-secrets")]; yaml.safe_dump_all(kept, open("rendered-prod-no-secret.yaml","w"), sort_keys=False)'
+kubectl apply -f rendered-prod-no-secret.yaml
 python3 tests/test_staging_kustomize.py
+```
+
+The four services run as a user that is not root, on a read-only file system,
+with no privilege escalation, no capabilities and the default system call
+filter:
+
+| Service | User | Writable places |
+|---------|------|-----------------|
+| postgres | 999 | `/var/lib/postgresql/data`, `/var/run/postgresql` |
+| backend | 1000 | `/tmp` |
+| frontend | 1001 | none |
+| reverse-proxy | 101 | `/tmp` |
+
+Show that the restrictions are active:
+
+```bash
+kubectl -n notaire get deploy postgres backend frontend reverse-proxy -o yaml | grep -A20 securityContext
+kubectl -n notaire exec deploy/backend -- cat /proc/1/status
+```
+
+## Update
+
+The Kubernetes database sits on temporary storage. An update of a running
+installation **erases** that database unless a verified copy exists first.
+
+1. Copy the database and verify the copy before anything is applied:
+
+```bash
+kubectl -n notaire exec deploy/postgres -- sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > notaire-before-update.sql
+test -s notaire-before-update.sql
+```
+
+2. Only after that verified copy, apply the new release as in the staging
+   steps above (`kubectl apply` of the rendered overlay without the placeholder
+   Secret).
+
+## Undo
+
+Undo on temporary storage **erases** the data unless a verified copy exists
+first. Copy the database as in the update steps above before anything is
+applied.
+
+Ask which data folder the hardened database used, while it is still running.
+The question takes the user and the database name from the running database:
+
+```bash
+kubectl -n notaire exec deploy/postgres -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "show data_directory"'
+```
+
+Then scale the services to 0 and wait until no pod remains. Going back also
+brings back the rolling update, so two database pods must not open one volume.
+
+```bash
+kubectl -n notaire scale deploy/postgres deploy/backend deploy/frontend deploy/reverse-proxy --replicas=0
+kubectl -n notaire wait --for=delete pod --all --timeout=180s
+```
+
+Apply the previous overlay without the placeholder Secret, and without starting
+the database. The previous release is `infra-v1.1.2`. Obtain its manifests from
+the infrastructure repository, then render the staging overlay. From the
+co-located root that repository is the `infra` submodule. From a standalone
+infrastructure clone it is this repository. The previous release has
+`replicas: 1` and no `PGDATA`, so the rendered postgres Deployment must keep
+`replicas: 0` until the nested folder is set:
+
+From the co-located root:
+
+```bash
+mkdir -p previous-release
+git --git-dir="$(git rev-parse --git-path modules/infra)" archive infra-v1.1.2 deploy/kustomize | tar -x -C previous-release
+```
+
+From a standalone infrastructure clone:
+
+```bash
+mkdir -p previous-release
+git archive infra-v1.1.2 deploy/kustomize | tar -x -C previous-release
+```
+
+Then render the staging overlay and apply it:
+
+```bash
+kustomize build previous-release/deploy/kustomize/overlays/staging > rendered-undo.yaml
+python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-undo.yaml")) if d]; kept=[d for d in docs if not (d.get("kind")=="Secret" and (d.get("metadata") or {}).get("name")=="notaire-secrets")]; yaml.safe_dump_all(kept, open("rendered-undo-no-secret.yaml","w"), sort_keys=False)'
+python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-undo-no-secret.yaml")) if d];
+for d in docs:
+    if d.get("kind")=="Deployment" and (d.get("metadata") or {}).get("name")=="postgres":
+        d.setdefault("spec", {})["replicas"] = 0
+yaml.safe_dump_all(docs, open("rendered-undo-stopped.yaml","w"), sort_keys=False)'
+kubectl -n notaire get deploy/postgres -o yaml > running-postgres.yaml
+python3 -c 'import yaml
+running=yaml.safe_load(open("running-postgres.yaml"))
+data=next(v for v in running["spec"]["template"]["spec"]["volumes"] if v.get("name")=="postgres-data")
+docs=[d for d in yaml.safe_load_all(open("rendered-undo-stopped.yaml")) if d]
+for d in docs:
+    if d.get("kind")=="Deployment" and (d.get("metadata") or {}).get("name")=="postgres":
+        vols=d["spec"]["template"]["spec"]["volumes"]
+        d["spec"]["template"]["spec"]["volumes"]=[data if v.get("name")=="postgres-data" else v for v in vols]
+yaml.safe_dump_all(docs, open("rendered-undo-stopped.yaml","w"), sort_keys=False)'
+kubectl apply -f rendered-undo-stopped.yaml
+```
+
+If the folder answer was `/var/lib/postgresql/data/pgdata`, point the previous
+release at that nested folder while the database is still stopped:
+
+```bash
+kubectl -n notaire set env deploy/postgres PGDATA=/var/lib/postgresql/data/pgdata
+```
+
+Then start the previous database:
+
+```bash
+kubectl -n notaire scale deploy/postgres --replicas=1
 ```
 
 4. Reach the app only through the reverse-proxy LoadBalancer. A published image
@@ -288,5 +407,4 @@ directory of that name. Remove it before packaging.
 ## Rollback
 
 Observability: `docker compose ... down`, redeploy the previous revision of `infra/`
-and start again; volumes persist. Staging: re-apply the previous overlay revision
-(`git checkout <rev> -- infra/deploy && kubectl apply -k ...`).
+and start again; volumes persist. Staging: follow **Undo** above.

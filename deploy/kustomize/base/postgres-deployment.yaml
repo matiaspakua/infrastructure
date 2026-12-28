@@ -7,6 +7,8 @@ metadata:
     app: postgres
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: postgres
@@ -15,9 +17,57 @@ spec:
       labels:
         app: postgres
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
           image: postgres:16.15
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              DATA=/var/lib/postgresql/data
+              root_version=0
+              nested_version=0
+              if [ -f "$DATA/PG_VERSION" ]; then
+                root_version=1
+              fi
+              if [ -f "$DATA/pgdata/PG_VERSION" ]; then
+                nested_version=1
+              fi
+              if [ "$root_version" = 1 ] && [ "$nested_version" = 1 ]; then
+                echo "postgres: both $DATA/PG_VERSION and $DATA/pgdata/PG_VERSION exist; refusing to choose" >&2
+                exit 1
+              fi
+              if [ "$root_version" = 1 ]; then
+                export PGDATA="$DATA"
+                exec docker-entrypoint.sh postgres
+              fi
+              if [ "$nested_version" = 1 ]; then
+                export PGDATA="$DATA/pgdata"
+                exec docker-entrypoint.sh postgres
+              fi
+              other=0
+              for entry in "$DATA"/* "$DATA"/.[!.]* "$DATA"/..?*; do
+                [ -e "$entry" ] || continue
+                base=$(basename "$entry")
+                if [ "$base" = "lost+found" ]; then
+                  continue
+                fi
+                other=1
+              done
+              if [ "$other" = 1 ]; then
+                echo "postgres: volume holds files but no PG_VERSION; refusing to start an empty database" >&2
+                exit 1
+              fi
+              mkdir -p "$DATA/pgdata"
+              export PGDATA="$DATA/pgdata"
+              exec docker-entrypoint.sh postgres
           ports:
             - containerPort: 5432
               name: postgres
@@ -48,6 +98,14 @@ spec:
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data
+            - name: postgres-socket
+              mountPath: /var/run/postgresql
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           resources:
             requests:
               memory: 256Mi
@@ -55,4 +113,6 @@ spec:
               memory: 512Mi
       volumes:
         - name: postgres-data
+          emptyDir: {}
+        - name: postgres-socket
           emptyDir: {}

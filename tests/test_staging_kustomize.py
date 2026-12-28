@@ -80,7 +80,7 @@ def kustomize_build(path: str) -> list:
     try:
         binary = find_kustomize()
     except FileNotFoundError as error:
-        raise unittest.SkipTest(str(error)) from error
+        raise AssertionError(str(error)) from error
     result = subprocess.run(
         [binary, "build", path],
         check=False,
@@ -387,6 +387,15 @@ class StagingKustomizeTest(unittest.TestCase):
             plan,
             "DEPLOYMENT-PLAN.md §1 must not still claim no staging/prod target",
         )
+
+
+def load_tests(loader, standard_tests, pattern):
+    """verify.sh runs this file; the restriction cases live beside it."""
+    suite = unittest.TestSuite()
+    suite.addTests(standard_tests)
+    suite.addTests(loader.loadTestsFromName("_restrictions"))
+    suite.addTests(loader.loadTestsFromName("_cluster_check_cases"))
+    return suite
 
 
 if __name__ == "__main__":
