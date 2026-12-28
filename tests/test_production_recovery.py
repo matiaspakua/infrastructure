@@ -22,6 +22,25 @@ from _layout import INFRA
 
 RUNBOOK = INFRA / "docs" / "INCIDENT-RUNBOOK.md"
 NGINX = "nginx:1.27.5-alpine"
+HEALTH_ONCE = "curl -fsS http://localhost/actuator/health"
+STANDIN = """server {
+    listen 8080;
+    location = /actuator/health {
+        default_type application/json;
+        return 200 '{"status":"UP"}';
+    }
+    location = /actuator/health/liveness {
+        default_type application/json;
+        return 200 '{"status":"UP"}';
+    }
+}
+server {
+    listen 3000;
+    location = / {
+        return 200 'ok';
+    }
+}
+"""
 
 
 def in_ci() -> bool:
@@ -94,11 +113,22 @@ class ProductionRecoveryTest(unittest.TestCase):
             self.fail("docker-compose.prod.yml has no backend or frontend build to replace")
         return rewritten
 
+    def _mount_standin(self, text: str, container: str) -> str:
+        old = f"    image: {NGINX}\n    container_name: {container}\n"
+        new = (
+            f"    image: {NGINX}\n"
+            "    volumes:\n"
+            "      - ./nginx-standin.conf:/etc/nginx/conf.d/default.conf:ro\n"
+            f"    container_name: {container}\n"
+        )
+        return self._replace_once(text, old, new)
+
     def _write_stack(self) -> None:
         """A changed copy of the real production file.
 
         Services, volumes and the marker stay. Only container names, the
-        published port, and the backend and frontend images change.
+        published port, and the backend and frontend images change. The
+        stand-ins mount a small Nginx config so the real health checks pass.
         """
         source = (self.app / "docker-compose.prod.yml").read_text(encoding="utf-8")
         rewritten = source
@@ -123,6 +153,8 @@ class ProductionRecoveryTest(unittest.TestCase):
             rewritten,
             r"    build:\n      context: \./frontend\n      dockerfile: Dockerfile\n    image: ghcr\.io/matiaspakua/notaire/frontend:\S+[^\n]*\n",
         )
+        rewritten = self._mount_standin(rewritten, f"{self.project}-backend")
+        rewritten = self._mount_standin(rewritten, f"{self.project}-frontend")
         for service in ("\n  postgres:\n", "\n  backend:\n", "\n  frontend:\n", "\n  reverse-proxy:\n"):
             self.assertIn(service, rewritten)
         self.assertIn("\n  postgres_data:\n", rewritten)
@@ -130,6 +162,8 @@ class ProductionRecoveryTest(unittest.TestCase):
             self.assertIn("production_marker", rewritten)
         self.assertNotIn("ghcr.io/matiaspakua/notaire/backend", rewritten)
         self.assertNotIn("ghcr.io/matiaspakua/notaire/frontend", rewritten)
+        self.assertIn("./nginx-standin.conf:/etc/nginx/conf.d/default.conf:ro", rewritten)
+        (self.root / "nginx-standin.conf").write_text(STANDIN, encoding="utf-8")
         (self.root / "docker-compose.prod.yml").write_text(rewritten, encoding="utf-8")
         nginx_rel = Path("infra/deploy/kustomize/base/nginx.conf")
         nginx_src = self.app / nginx_rel
@@ -168,19 +202,20 @@ class ProductionRecoveryTest(unittest.TestCase):
             timeout=timeout,
         )
 
+    def _health(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["curl", "-fsS", f"http://localhost:{self.port}/actuator/health"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+
     def _up(self) -> None:
-        result = self.compose("up", "-d")
+        result = self.compose("up", "-d", "--wait", "--wait-timeout", "180", timeout=300)
         self.assertEqual(0, result.returncode, result.stderr)
-        for _ in range(30):
-            ready = subprocess.run(
-                ["docker", "exec", f"{self.project}-postgres", "pg_isready", "-U", "admin", "-d", "notaire"],
-                capture_output=True,
-                timeout=10,
-            )
-            if ready.returncode == 0:
-                return
-            time.sleep(1)
-        self.fail("postgres did not become ready")
+        health = self._health()
+        self.assertEqual(0, health.returncode, health.stderr)
+        self.assertIn("UP", health.stdout)
 
     def _cleanup(self) -> None:
         try:
@@ -210,14 +245,20 @@ class ProductionRecoveryTest(unittest.TestCase):
             timeout=30,
         )
 
-    def run_runbook_commands(self, heading: str) -> str:
+    def run_runbook_commands(self, heading: str, first_must_fail: bool = False) -> str:
         text = RUNBOOK.read_text(encoding="utf-8")
         self.assertIn(heading, text)
         body = text.split(heading, 1)[1]
         nxt = re.search(r"\n### |\n## ", body)
         section = body[: nxt.start()] if nxt else body
+        commands = commands_in(section)
+        self.assertTrue(commands, heading)
         output = []
-        for command in commands_in(section):
+        expected_first = HEALTH_ONCE.replace(
+            "http://localhost/actuator/health",
+            f"http://localhost:{self.port}/actuator/health",
+        )
+        for index, command in enumerate(commands):
             rewritten = command.replace("notary-postgres", f"{self.project}-postgres")
             rewritten = rewritten.replace("notary-backend", f"{self.project}-backend")
             rewritten = rewritten.replace("localhost/actuator/health", f"localhost:{self.port}/actuator/health")
@@ -230,12 +271,21 @@ class ProductionRecoveryTest(unittest.TestCase):
                     capture_output=True,
                     text=True,
                     env=self._env(),
-                    timeout=120,
+                    timeout=300,
                 )
             except subprocess.TimeoutExpired:
-                self.fail(f"command did not finish within 120s: {rewritten}")
+                self.fail(f"command did not finish within 300s: {rewritten}")
             output.append(result.stdout + result.stderr)
-            self.assertEqual(0, result.returncode, rewritten + "\n" + result.stdout + result.stderr)
+            detail = rewritten + "\n" + result.stdout + result.stderr
+            if first_must_fail and index == 0:
+                self.assertEqual(expected_first, rewritten, detail)
+                self.assertEqual(
+                    22,
+                    result.returncode,
+                    "the first health check must fail while the backend is stopped\n" + detail,
+                )
+            else:
+                self.assertEqual(0, result.returncode, detail)
         return "\n".join(output)
 
     def test_postgres_recovery_keeps_the_row_and_health_goes_through_the_proxy(self):
@@ -248,12 +298,7 @@ class ProductionRecoveryTest(unittest.TestCase):
         self.run_runbook_commands("Postgres is not accepting connections")
         read = self.psql("SELECT id FROM nota2_keep;")
         self.assertEqual("9", read.stdout.strip(), read.stdout + read.stderr)
-        health = subprocess.run(
-            ["curl", "-fsS", f"http://localhost:{self.port}/actuator/health"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        health = self._health()
         self.assertEqual(0, health.returncode, health.stderr)
         self.assertIn("UP", health.stdout)
 
@@ -265,13 +310,8 @@ class ProductionRecoveryTest(unittest.TestCase):
         subprocess.run(
             ["docker", "stop", f"{self.project}-backend"], check=True, capture_output=True, timeout=30
         )
-        self.run_runbook_commands("Application health is not OK")
-        health = subprocess.run(
-            ["curl", "-fsS", f"http://localhost:{self.port}/actuator/health"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        self.run_runbook_commands("Application health is not OK", first_must_fail=True)
+        health = self._health()
         self.assertEqual(0, health.returncode, health.stderr)
 
 

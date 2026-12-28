@@ -17,6 +17,10 @@ RUNBOOK = INFRA / "docs" / "INCIDENT-RUNBOOK.md"
 OPERATION = INFRA / "docs" / "OPERATION.md"
 ALERTS = INFRA / "docs" / "ALERT-RUNBOOKS.md"
 PROD = "docker compose -f docker-compose.prod.yml --env-file .env"
+HEALTH = (
+    "curl -fsS --max-time 10 --retry 12 --retry-delay 5 --retry-connrefused "
+    "http://localhost/actuator/health"
+)
 VOLUME = re.compile(r"(down\s+--volumes|down\s+-v\b|volume\s+rm\b|volume\s+prune\b|system\s+prune\b)")
 KUBECTL = re.compile(r"\bkubectl apply\b")
 KUSTOMIZE = re.compile(r"\bkustomize build\b[^\n]*overlays/")
@@ -73,6 +77,20 @@ def section(text: str, heading: str) -> str:
     return rest[: nxt.start()] if nxt else rest
 
 
+def scenario(text: str, heading: str) -> str:
+    marker = f"### {heading}"
+    if marker not in text:
+        return ""
+    rest = text.split(marker, 1)[1]
+    nxt = re.search(r"\n### |\n## ", rest)
+    return rest[: nxt.start()] if nxt else rest
+
+
+def commands_in(body: str) -> list[str]:
+    found = re.findall(r"`([^`]+)`", body)
+    return [item for item in found if item.startswith(("curl ", "docker ", "bash "))]
+
+
 class IncidentRunbookTest(unittest.TestCase):
     def test_runbook_uses_real_commands_and_does_not_claim_a_drill(self) -> None:
         self.assertTrue(RUNBOOK.is_file(), "infra/docs/INCIDENT-RUNBOOK.md is missing")
@@ -120,6 +138,31 @@ class IncidentRunbookTest(unittest.TestCase):
             self.assertNotIn("docker system prune", body)
             self.assertNotIn("docker container prune", body)
             self.assertNotRegex(body.lower(), r"remove unused images and volumes")
+
+    def test_runbook_waits_are_in_the_recovery_steps(self) -> None:
+        """The operator does not guess: every up waits, and the last step is HEALTH."""
+        text = RUNBOOK.read_text(encoding="utf-8")
+        for heading in (
+            "Application health is not OK",
+            "Postgres is not accepting connections",
+        ):
+            body = scenario(text, heading)
+            self.assertTrue(body, heading)
+            commands = commands_in(body)
+            self.assertTrue(commands, heading)
+            ups = [command for command in commands if "up -d" in command]
+            self.assertTrue(ups, f"{heading} has no up -d")
+            for command in ups:
+                self.assertIn("--wait", command, command)
+                self.assertIn("--wait-timeout", command, command)
+            for index, command in enumerate(commands):
+                if re.search(r"\brestart\b", command):
+                    self.assertLess(index + 1, len(commands), command)
+                    nxt = commands[index + 1]
+                    self.assertIn("up -d", nxt, nxt)
+                    self.assertIn("--wait", nxt, nxt)
+                    self.assertIn("--wait-timeout", nxt, nxt)
+            self.assertEqual(HEALTH, commands[-1], heading)
 
     def test_checklist_needs_no_unpublished_port_start_script_or_volume_removal(self) -> None:
         text = RUNBOOK.read_text(encoding="utf-8")
