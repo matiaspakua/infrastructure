@@ -273,7 +273,7 @@ installation **erases** that database unless a verified copy exists first.
 1. Copy the database and verify the copy before anything is applied:
 
 ```bash
-kubectl -n notaire exec deploy/postgres -- pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > notaire-before-update.sql
+kubectl -n notaire exec deploy/postgres -- sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > notaire-before-update.sql
 test -s notaire-before-update.sql
 ```
 
@@ -283,23 +283,27 @@ test -s notaire-before-update.sql
 
 ## Undo
 
-Scale the services to 0 and wait until no pod remains. Going back also brings
-back the rolling update, so two database pods must not open one volume.
+Ask which data folder the hardened database used, while it is still running:
+
+```bash
+kubectl -n notaire exec deploy/postgres -- psql -tAc 'show data_directory'
+```
+
+Then scale the services to 0 and wait until no pod remains. Going back also
+brings back the rolling update, so two database pods must not open one volume.
 
 ```bash
 kubectl -n notaire scale deploy/postgres deploy/backend deploy/frontend deploy/reverse-proxy --replicas=0
 kubectl -n notaire wait --for=delete pod --all --timeout=180s
 ```
 
-Ask which data folder the hardened database used, before undoing:
+Apply the previous overlay without the placeholder Secret. If the folder answer
+was `/var/lib/postgresql/data/pgdata`, point the previous release at that nested
+folder:
 
 ```bash
-kubectl -n notaire exec deploy/postgres -- psql -tAc 'show data_directory'
+kubectl -n notaire set env deploy/postgres PGDATA=/var/lib/postgresql/data/pgdata
 ```
-
-If the answer is `/var/lib/postgresql/data/pgdata`, the previous release needs
-`PGDATA=/var/lib/postgresql/data/pgdata`. Then apply the previous overlay
-without the placeholder Secret.
 
 4. Reach the app only through the reverse-proxy LoadBalancer. A published image
    does **not** mean the cluster was updated: apply is a separate manual step.

@@ -792,6 +792,29 @@ class RestrictionPageTest(unittest.TestCase):
             "undo must cover a volume first written by the hardened version",
         )
 
+    def test_page_undo_reads_the_folder_before_stopping(self):
+        text = page_text()
+        undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
+        self.assertTrue(undo, "the operation page must describe how to undo")
+        folder_at = undo.find("show data_directory")
+        scale_at = undo.lower().find("scale")
+        self.assertGreaterEqual(folder_at, 0, "undo must ask which data folder is in use")
+        self.assertGreaterEqual(scale_at, 0, "undo must stop the services")
+        self.assertLess(
+            folder_at,
+            scale_at,
+            "undo must read the data folder while the database is still running",
+        )
+
+    def test_page_undo_sets_the_nested_folder_for_the_previous_release(self):
+        text = page_text()
+        undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
+        self.assertRegex(
+            undo,
+            r"kubectl[^\n]*set env[^\n]*PGDATA=/var/lib/postgresql/data/pgdata",
+            "undo must give the command that points the previous release at the nested folder",
+        )
+
     def test_page_asks_for_a_verified_copy_before_applying(self):
         text = page_text()
         update = section_after(text, "## Update")
@@ -814,6 +837,38 @@ class RestrictionPageTest(unittest.TestCase):
         self.assertTrue(
             "verif" in before,
             "the page must ask for a verified copy before anything is applied",
+        )
+
+    def test_page_copy_takes_user_and_database_from_the_running_database(self):
+        text = page_text()
+        update = section_after(text, "## Update")
+        dump_lines = [line.strip() for line in update.splitlines() if "pg_dump" in line]
+        self.assertTrue(dump_lines, "the update steps must dump the database")
+        line = dump_lines[0]
+        env = os.environ.copy()
+        env.pop("POSTGRES_USER", None)
+        env.pop("POSTGRES_DB", None)
+        expanded = subprocess.run(
+            ["bash", "-lc", "printf '%s\\n' " + line.split(">", 1)[0].replace("kubectl -n notaire exec deploy/postgres -- ", "", 1)],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        printed = (expanded.stdout or "") + (expanded.stderr or "")
+        self.assertNotRegex(
+            printed,
+            r"pg_dump -U\s+(-d\s+)?$",
+            "the copy must not expand unset database names in the operator shell: " + printed,
+        )
+        self.assertNotIn(
+            "pg_dump -U  ",
+            printed,
+            "the copy must take the user and the database name from the running database: "
+            + printed,
+        )
+        self.assertTrue(
+            "sh -c" in line and "$POSTGRES_USER" in line and "$POSTGRES_DB" in line,
+            "the copy must read POSTGRES_USER and POSTGRES_DB inside the running database",
         )
 
     def test_page_matches_the_manifests(self):

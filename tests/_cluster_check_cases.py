@@ -7,6 +7,8 @@ PASS is 0, FAIL is 1, NOT RUN is 2. The stand-in git does not read the real hist
 
 from __future__ import annotations
 
+import importlib.util
+import inspect
 import os
 import signal
 import stat
@@ -16,6 +18,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from _layout import INFRA
 
@@ -401,3 +404,177 @@ class ClusterCheckCaseTest(unittest.TestCase):
                     self.assertNotIn(value, output, "a Secret value was printed")
             self.assertNotIn(SECRET_MARK, output)
             self.assertNotEqual(result.returncode, PASS, output)
+
+
+def load_check():
+    require_script()
+    spec = importlib.util.spec_from_file_location("cluster_check", SCRIPT)
+    if spec is None or spec.loader is None:
+        raise AssertionError("cluster check cannot be imported: scripts/cluster_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def completed(code: int, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(["kubectl"], code, stdout, stderr)
+
+
+class ClusterCheckReviewTest(unittest.TestCase):
+    """Review findings: lasting volume, unread query, deadline, undo, inspect."""
+
+    def test_lasting_run_uses_a_volume_that_survives_pod_deletion(self):
+        module = load_check()
+        docs = [
+            {
+                "kind": "Deployment",
+                "metadata": {"name": "postgres", "labels": {"app": "postgres"}},
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "volumes": [
+                                {"name": "postgres-data", "emptyDir": {}},
+                                {"name": "postgres-socket", "emptyDir": {}},
+                            ]
+                        }
+                    }
+                },
+            }
+        ]
+        self.assertTrue(
+            hasattr(module.Check, "with_lasting_volume"),
+            "lasting runs must replace temporary storage with a volume that survives pod deletion",
+        )
+        lasting = module.Check(0).with_lasting_volume(docs)
+        volumes = lasting[0]["spec"]["template"]["spec"]["volumes"]
+        data = next(volume for volume in volumes if volume.get("name") == "postgres-data")
+        self.assertNotIn(
+            "emptyDir",
+            data,
+            "the lasting run still uses temporary storage",
+        )
+        source = inspect.getsource(module.Check.run_lasting)
+        self.assertIn(
+            "lasting=True",
+            source,
+            "the lasting run must apply the volume that survives pod deletion",
+        )
+        apply_source = inspect.getsource(module.Check.apply_release)
+        self.assertIn(
+            "with_lasting_volume",
+            apply_source,
+            "the lasting apply must replace temporary storage",
+        )
+
+    def test_refused_query_is_not_taken_as_unchanged_rows(self):
+        module = load_check()
+        check = module.Check(0)
+        check.exec_in = lambda namespace, service, argv: completed(1, "", "refused")
+        with self.assertRaises(Exception):
+            check.counts("notaire")
+
+    def test_last_service_ready_after_the_deadline_is_a_fail(self):
+        module = load_check()
+        check = module.Check(0)
+        now = {"t": 0.0}
+
+        def fake_time():
+            return now["t"]
+
+        def fake_kubectl(args, stdin=None, timeout=120):
+            if "wait" in args:
+                now["t"] += 200
+                return completed(0)
+            return completed(0)
+
+        check.kubectl = fake_kubectl
+        with patch.object(module.time, "time", fake_time):
+            problem = check.wait_ready("notaire")
+        self.assertIsNotNone(
+            problem,
+            "the four services must share one 10-minute deadline",
+        )
+
+    def test_undo_reads_the_folder_before_stopping_and_sets_the_nested_folder(self):
+        module = load_check()
+        check = module.Check(0)
+        calls: list[str] = []
+
+        def fake_extract():
+            return module.STAGING
+
+        def fake_apply(namespace, overlay, lasting=False):
+            calls.append("apply lasting" if lasting else "apply")
+            return None
+
+        def fake_wait(namespace):
+            calls.append("wait")
+            return None
+
+        def fake_counts(namespace):
+            calls.append("counts")
+            return "t=1", "h"
+
+        def fake_sql(namespace, statement):
+            calls.append("sql " + statement)
+            return "/var/lib/postgresql/data/pgdata"
+
+        def fake_kubectl(args, stdin=None, timeout=120):
+            calls.append("kubectl " + " ".join(args))
+            return completed(0)
+
+        def fake_scale(namespace, replicas):
+            calls.append(f"scale {replicas}")
+
+        check.extract_previous = fake_extract
+        check.apply_release = fake_apply
+        check.wait_ready = fake_wait
+        check.counts = fake_counts
+        check.sql = fake_sql
+        check.kubectl = fake_kubectl
+        check.scale = fake_scale
+        code = check.run_lasting("notaire-r3", "hardened")
+        self.assertEqual(code, module.PASS, calls)
+        folder_at = next(
+            (index for index, item in enumerate(calls) if "data_directory" in item),
+            -1,
+        )
+        stop_at = next(
+            (index for index, item in enumerate(calls) if item == "scale 0"),
+            -1,
+        )
+        self.assertGreaterEqual(folder_at, 0, "undo must read the data folder: " + str(calls))
+        self.assertGreaterEqual(stop_at, 0, "undo must stop the services: " + str(calls))
+        self.assertLess(
+            folder_at,
+            stop_at,
+            "undo must read the data folder while the database is still running: "
+            + str(calls),
+        )
+        self.assertTrue(
+            any("PGDATA=/var/lib/postgresql/data/pgdata" in item for item in calls),
+            "undo must set the nested folder for the previous release: " + str(calls),
+        )
+
+    def test_missing_privilege_and_filter_fields_are_a_fail(self):
+        module = load_check()
+        check = module.Check(0)
+
+        def fake_exec(namespace, service, argv):
+            if argv[:2] == ["cat", "/proc/1/status"]:
+                uid = module.SERVICES[service]["user"]
+                text = f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}\nCapEff:\t0000000000000000\n"
+                return completed(0, text)
+            if argv and argv[0] == "touch":
+                path = argv[1] if len(argv) > 1 else ""
+                if path == module.SERVICES[service]["outside"]:
+                    return completed(1, "", "Read-only file system")
+                return completed(0)
+            return completed(0)
+
+        check.exec_in = fake_exec
+        problem = check.inspect_restrictions("notaire")
+        self.assertIsNotNone(
+            problem,
+            "a status without NoNewPrivs and Seccomp must not pass inspection",
+        )

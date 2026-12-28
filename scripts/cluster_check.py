@@ -280,7 +280,13 @@ class Check:
         )
 
     def wait_ready(self, namespace: str) -> tuple[str, str] | None:
+        deadline = time.time() + 600
+        last = "cluster"
         for service in SERVICES:
+            last = service
+            remaining = int(deadline - time.time())
+            if remaining <= 0:
+                return service, "is not ready"
             waited = self.kubectl(
                 [
                     "-n",
@@ -290,9 +296,9 @@ class Check:
                     "pod",
                     "-l",
                     f"app={service}",
-                    "--timeout=600s",
+                    f"--timeout={remaining}s",
                 ],
-                timeout=620,
+                timeout=remaining + 20,
             )
             if waited.returncode != 0:
                 reason = (waited.stderr or waited.stdout or "is not ready").strip()
@@ -302,6 +308,8 @@ class Check:
                         named = candidate
                         break
                 return named, reason or "is not ready"
+        if time.time() > deadline:
+            return last, "is not ready"
         return None
 
     def pods(self, namespace: str) -> list:
@@ -392,9 +400,9 @@ class Check:
                 return service, f"process user is {uid}, not {expected['user']}"
             if cap and set(cap) != {"0"}:
                 return service, "effective capabilities are not empty"
-            if nnp not in (None, "1"):
+            if nnp != "1":
                 return service, "privilege escalation is still allowed"
-            if seccomp not in (None, "2"):
+            if seccomp != "2":
                 return service, "system call filter is not active"
             outside = self.exec_in(namespace, service, ["touch", expected["outside"]])
             if outside.returncode == 0:
@@ -530,7 +538,38 @@ class Check:
             time.sleep(min(15, max(1, deadline - time.time())))
         return self.inspect_pods(namespace)
 
-    def apply_release(self, namespace: str, overlay: Path) -> tuple[str, str] | None:
+    def with_lasting_volume(self, docs: list) -> list:
+        kept = []
+        for doc in docs:
+            if doc.get("kind") == "Deployment" and (doc.get("metadata") or {}).get("name") == "postgres":
+                spec = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
+                volumes = []
+                for volume in spec.get("volumes") or []:
+                    if volume.get("name") == "postgres-data":
+                        volumes.append(
+                            {
+                                "name": "postgres-data",
+                                "persistentVolumeClaim": {"claimName": "postgres-data"},
+                            }
+                        )
+                    else:
+                        volumes.append(volume)
+                spec["volumes"] = volumes
+            kept.append(doc)
+        kept.append(
+            {
+                "apiVersion": "v1",
+                "kind": "PersistentVolumeClaim",
+                "metadata": {"name": "postgres-data"},
+                "spec": {
+                    "accessModes": ["ReadWriteOnce"],
+                    "resources": {"requests": {"storage": "1Gi"}},
+                },
+            }
+        )
+        return kept
+
+    def apply_release(self, namespace: str, overlay: Path, lasting: bool = False) -> tuple[str, str] | None:
         self.ensure_namespace(namespace)
         secret = self.make_secret(namespace)
         applied = self.kubectl(
@@ -544,6 +583,8 @@ class Check:
             docs = self.rewrite_images(self.without_placeholder(self.render(overlay)))
         except RuntimeError as error:
             return "cluster", str(error)
+        if lasting:
+            docs = self.with_lasting_volume(docs)
         for doc in docs:
             meta = doc.setdefault("metadata", {})
             meta["namespace"] = namespace
@@ -602,6 +643,10 @@ class Check:
             "postgres",
             ["psql", "-U", "nota22", "-d", "nota22", "-tAc", statement],
         )
+        if result.returncode != 0:
+            raise RuntimeError(
+                (result.stderr or result.stdout or "database query failed").strip()
+            )
         return (result.stdout or "").strip()
 
     def counts(self, namespace: str) -> tuple[str, str]:
@@ -644,9 +689,9 @@ class Check:
         except (RuntimeError, subprocess.CalledProcessError) as error:
             return self.not_run(str(error))
         if first == "previous":
-            problem = self.apply_release(namespace, overlay_old)
+            problem = self.apply_release(namespace, overlay_old, lasting=True)
         else:
-            problem = self.apply_release(namespace, overlay_now)
+            problem = self.apply_release(namespace, overlay_now, lasting=True)
         if problem:
             return self.fail(*problem)
         problem = self.wait_ready(namespace)
@@ -656,9 +701,12 @@ class Check:
             ["-n", namespace, "scale", "deploy/backend", "--replicas=0"],
             timeout=60,
         )
-        before_rows, before_history = self.counts(namespace)
+        try:
+            before_rows, before_history = self.counts(namespace)
+        except RuntimeError as error:
+            return self.fail("postgres", str(error))
         if first == "previous":
-            problem = self.apply_release(namespace, overlay_now)
+            problem = self.apply_release(namespace, overlay_now, lasting=True)
             if problem:
                 return self.fail(*problem)
             problem = self.wait_ready(namespace)
@@ -675,13 +723,32 @@ class Check:
             ["-n", namespace, "scale", "deploy/backend", "--replicas=0"],
             timeout=60,
         )
-        after_rows, after_history = self.counts(namespace)
+        try:
+            after_rows, after_history = self.counts(namespace)
+        except RuntimeError as error:
+            return self.fail("postgres", str(error))
         if before_rows != after_rows or before_history != after_history:
             return self.fail("postgres", "row counts or migration history changed")
+        try:
+            folder = self.sql(namespace, "show data_directory")
+        except RuntimeError as error:
+            return self.fail("postgres", str(error))
         self.scale(namespace, 0)
-        problem = self.apply_release(namespace, overlay_old)
+        problem = self.apply_release(namespace, overlay_old, lasting=True)
         if problem:
             return self.fail(*problem)
+        if folder.rstrip("/").endswith("/pgdata"):
+            self.kubectl(
+                [
+                    "-n",
+                    namespace,
+                    "set",
+                    "env",
+                    "deploy/postgres",
+                    "PGDATA=/var/lib/postgresql/data/pgdata",
+                ],
+                timeout=60,
+            )
         problem = self.wait_ready(namespace)
         if problem:
             return self.fail(*problem)
@@ -689,7 +756,10 @@ class Check:
             ["-n", namespace, "scale", "deploy/backend", "--replicas=0"],
             timeout=60,
         )
-        undo_rows, undo_history = self.counts(namespace)
+        try:
+            undo_rows, undo_history = self.counts(namespace)
+        except RuntimeError as error:
+            return self.fail("postgres", str(error))
         if undo_rows != before_rows or undo_history != before_history:
             return self.fail("postgres", "undo changed row counts or migration history")
         return PASS
