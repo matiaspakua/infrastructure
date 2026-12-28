@@ -22,7 +22,6 @@ from _layout import INFRA
 
 RUNBOOK = INFRA / "docs" / "INCIDENT-RUNBOOK.md"
 NGINX = "nginx:1.27.5-alpine"
-POSTGRES = "postgres:16.15"
 
 
 def in_ci() -> bool:
@@ -78,71 +77,95 @@ class ProductionRecoveryTest(unittest.TestCase):
         self._write_stack()
         self._up()
 
+    def _env(self) -> dict:
+        env = os.environ.copy()
+        env["COMPOSE_PROJECT_NAME"] = self.project
+        return env
+
+    def _replace_once(self, text: str, old: str, new: str) -> str:
+        found = text.count(old)
+        if found != 1:
+            self.fail(f"expected one {old!r} in docker-compose.prod.yml, found {found}")
+        return text.replace(old, new, 1)
+
+    def _nginx_instead_of_build(self, text: str, pattern: str) -> str:
+        rewritten, count = re.subn(pattern, f"    image: {NGINX}\n", text, count=1)
+        if count != 1:
+            self.fail("docker-compose.prod.yml has no backend or frontend build to replace")
+        return rewritten
+
     def _write_stack(self) -> None:
+        """A changed copy of the real production file.
+
+        Services, volumes and the marker stay. Only container names, the
+        published port, and the backend and frontend images change.
+        """
         source = (self.app / "docker-compose.prod.yml").read_text(encoding="utf-8")
         rewritten = source
-        rewritten = rewritten.replace("container_name: notary-postgres", f"container_name: {self.project}-postgres")
-        rewritten = rewritten.replace("container_name: notary-backend", f"container_name: {self.project}-backend")
-        rewritten = rewritten.replace("container_name: notaire-frontend", f"container_name: {self.project}-frontend")
-        rewritten = rewritten.replace("container_name: notary-reverse-proxy", f"container_name: {self.project}-proxy")
-        rewritten = rewritten.replace('"80:80"', f'"{self.port}:80"')
-        rewritten = rewritten.replace("image: nginx:1.27.5-alpine", f"image: {NGINX}")
-        (self.root / "docker-compose.prod.yml").write_text(rewritten, encoding="utf-8")
-        nginx = self.root / "nginx.conf"
-        nginx.write_text(
-            "server { listen 80; location / { default_type application/json; return 200 '{\"status\":\"UP\"}'; } "
-            "location /actuator/health { default_type application/json; return 200 '{\"status\":\"UP\"}'; } }\n",
-            encoding="utf-8",
+        rewritten = self._replace_once(
+            rewritten, "container_name: notary-postgres", f"container_name: {self.project}-postgres"
         )
-        # Stand-ins: backend and frontend are the pinned Nginx image; the proxy serves health.
-        compose = f"""
-services:
-  postgres:
-    image: {POSTGRES}
-    container_name: {self.project}-postgres
-    environment:
-      POSTGRES_DB: notaire
-      POSTGRES_USER: admin
-      POSTGRES_PASSWORD: admin
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U admin -d notaire"]
-      interval: 2s
-      timeout: 5s
-      retries: 20
-  backend:
-    image: {NGINX}
-    container_name: {self.project}-backend
-    volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-  frontend:
-    image: {NGINX}
-    container_name: {self.project}-frontend
-  reverse-proxy:
-    image: {NGINX}
-    container_name: {self.project}-proxy
-    ports:
-      - "{self.port}:80"
-    volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
-    depends_on:
-      - backend
-volumes:
-  postgres_data:
-"""
-        (self.root / "docker-compose.prod.yml").write_text(compose, encoding="utf-8")
+        rewritten = self._replace_once(
+            rewritten, "container_name: notary-backend", f"container_name: {self.project}-backend"
+        )
+        rewritten = self._replace_once(
+            rewritten, "container_name: notaire-frontend", f"container_name: {self.project}-frontend"
+        )
+        rewritten = self._replace_once(
+            rewritten, "container_name: notary-reverse-proxy", f"container_name: {self.project}-proxy"
+        )
+        rewritten = self._replace_once(rewritten, '"80:80"', f'"{self.port}:80"')
+        rewritten = self._nginx_instead_of_build(
+            rewritten,
+            r"    build:\n      context: \.\n      dockerfile: backend-api/Dockerfile\n    image: ghcr\.io/matiaspakua/notaire/backend:\S+[^\n]*\n",
+        )
+        rewritten = self._nginx_instead_of_build(
+            rewritten,
+            r"    build:\n      context: \./frontend\n      dockerfile: Dockerfile\n    image: ghcr\.io/matiaspakua/notaire/frontend:\S+[^\n]*\n",
+        )
+        for service in ("\n  postgres:\n", "\n  backend:\n", "\n  frontend:\n", "\n  reverse-proxy:\n"):
+            self.assertIn(service, rewritten)
+        self.assertIn("\n  postgres_data:\n", rewritten)
+        if "production_marker" in source:
+            self.assertIn("production_marker", rewritten)
+        self.assertNotIn("ghcr.io/matiaspakua/notaire/backend", rewritten)
+        self.assertNotIn("ghcr.io/matiaspakua/notaire/frontend", rewritten)
+        (self.root / "docker-compose.prod.yml").write_text(rewritten, encoding="utf-8")
+        nginx_rel = Path("infra/deploy/kustomize/base/nginx.conf")
+        nginx_src = self.app / nginx_rel
+        if not nginx_src.is_file():
+            self.fail(f"the production proxy config is missing: {nginx_rel}")
+        dest = self.root / nginx_rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(nginx_src, dest)
         (self.root / ".env").write_text(
-            "POSTGRES_DB=notaire\nPOSTGRES_USER=admin\nPOSTGRES_PASSWORD=admin\n",
+            "\n".join(
+                [
+                    "POSTGRES_DB=notaire",
+                    "POSTGRES_USER=admin",
+                    "POSTGRES_PASSWORD=admin",
+                    "POSTGRES_EXPORTER_USER=exporter",
+                    "POSTGRES_EXPORTER_PASSWORD=exporter",
+                    "JWT_SECRET=nota2-test-jwt-secret-of-at-least-32-bytes",
+                    "ACTUATOR_USER=notaire-metrics",
+                    "ACTUATOR_PASSWORD=nota2-actuator-password",
+                    "APP_ADMIN_USER=admin",
+                    "APP_ADMIN_PASSWORD=admin",
+                    "NOTAIRE_MFA_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                    "",
+                ]
+            ),
             encoding="utf-8",
         )
 
-    def compose(self, *args: str) -> subprocess.CompletedProcess:
+    def compose(self, *args: str, timeout: int = 180) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["docker", "compose", "-p", self.project, "-f", "docker-compose.prod.yml", "--env-file", ".env", *args],
+            ["docker", "compose", "-f", "docker-compose.prod.yml", "--env-file", ".env", *args],
             cwd=self.root,
+            env=self._env(),
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
 
     def _up(self) -> None:
@@ -152,6 +175,7 @@ volumes:
             ready = subprocess.run(
                 ["docker", "exec", f"{self.project}-postgres", "pg_isready", "-U", "admin", "-d", "notaire"],
                 capture_output=True,
+                timeout=10,
             )
             if ready.returncode == 0:
                 return
@@ -159,7 +183,10 @@ volumes:
         self.fail("postgres did not become ready")
 
     def _cleanup(self) -> None:
-        self.compose("down", "--volumes", "--remove-orphans")
+        try:
+            self.compose("down", "--volumes", "--remove-orphans", timeout=120)
+        except subprocess.TimeoutExpired:
+            pass
         shutil.rmtree(self.root, ignore_errors=True)
 
     def psql(self, sql: str) -> subprocess.CompletedProcess:
@@ -180,6 +207,7 @@ volumes:
             ],
             capture_output=True,
             text=True,
+            timeout=30,
         )
 
     def run_runbook_commands(self, heading: str) -> str:
@@ -194,13 +222,18 @@ volumes:
             rewritten = rewritten.replace("notary-backend", f"{self.project}-backend")
             rewritten = rewritten.replace("localhost/actuator/health", f"localhost:{self.port}/actuator/health")
             rewritten = rewritten.replace("http://localhost/", f"http://localhost:{self.port}/")
-            result = subprocess.run(
-                rewritten,
-                cwd=self.root,
-                shell=True,
-                capture_output=True,
-                text=True,
-            )
+            try:
+                result = subprocess.run(
+                    rewritten,
+                    cwd=self.root,
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                    env=self._env(),
+                    timeout=120,
+                )
+            except subprocess.TimeoutExpired:
+                self.fail(f"command did not finish within 120s: {rewritten}")
             output.append(result.stdout + result.stderr)
             self.assertEqual(0, result.returncode, rewritten + "\n" + result.stdout + result.stderr)
         return "\n".join(output)
@@ -208,7 +241,9 @@ volumes:
     def test_postgres_recovery_keeps_the_row_and_health_goes_through_the_proxy(self):
         written = self.psql("CREATE TABLE nota2_keep(id int); INSERT INTO nota2_keep VALUES (9);")
         self.assertEqual(0, written.returncode, written.stderr)
-        stopped = subprocess.run(["docker", "stop", f"{self.project}-postgres"], capture_output=True, text=True)
+        stopped = subprocess.run(
+            ["docker", "stop", f"{self.project}-postgres"], capture_output=True, text=True, timeout=30
+        )
         self.assertEqual(0, stopped.returncode, stopped.stderr)
         self.run_runbook_commands("Postgres is not accepting connections")
         read = self.psql("SELECT id FROM nota2_keep;")
@@ -217,6 +252,7 @@ volumes:
             ["curl", "-fsS", f"http://localhost:{self.port}/actuator/health"],
             capture_output=True,
             text=True,
+            timeout=20,
         )
         self.assertEqual(0, health.returncode, health.stderr)
         self.assertIn("UP", health.stdout)
@@ -226,12 +262,15 @@ volumes:
         section = text.split("Application health is not OK", 1)[1].split("###", 1)[0]
         self.assertNotIn("localhost:8080", section)
         self.assertNotIn("workspace/stack/start.sh", section)
-        subprocess.run(["docker", "stop", f"{self.project}-backend"], check=True, capture_output=True)
+        subprocess.run(
+            ["docker", "stop", f"{self.project}-backend"], check=True, capture_output=True, timeout=30
+        )
         self.run_runbook_commands("Application health is not OK")
         health = subprocess.run(
             ["curl", "-fsS", f"http://localhost:{self.port}/actuator/health"],
             capture_output=True,
             text=True,
+            timeout=20,
         )
         self.assertEqual(0, health.returncode, health.stderr)
 
