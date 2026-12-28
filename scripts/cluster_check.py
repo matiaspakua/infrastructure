@@ -8,6 +8,7 @@ Issue #2641, NOTA-22.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import secrets
@@ -87,6 +88,7 @@ class Check:
         self.cluster: str | None = None
         self.created = False
         self.secret_values: list[str] = []
+        self._secrets: dict[str, dict] = {}
         self.env = os.environ.copy()
 
     def say(self, text: str) -> None:
@@ -199,6 +201,11 @@ class Check:
         return keys or list(SECRET_KEYS)
 
     def make_secret(self, namespace: str) -> dict:
+        cached = self._secrets.get(namespace)
+        if cached is not None:
+            values = cached["stringData"]
+            self._remember_secret(values)
+            return cached
         values = {}
         db = "nota22"
         user = "nota22"
@@ -213,23 +220,31 @@ class Check:
             elif key == "JWT_SECRET":
                 values[key] = secrets.token_urlsafe(32)
             elif key == "NOTAIRE_MFA_ENCRYPTION_KEY":
-                values[key] = secrets.token_urlsafe(32)
+                values[key] = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
             elif key.endswith("PASSWORD"):
                 values[key] = password if key == "POSTGRES_PASSWORD" else secrets.token_urlsafe(18)
             elif key.endswith("USER"):
                 values[key] = "nota22" + key.lower()[:6]
             else:
                 values[key] = secrets.token_urlsafe(16)
-        self.secret_values = [value for value in values.values() if len(value) >= 8]
-        self._admin_user = values.get("APP_ADMIN_USER", "admin")
-        self._admin_password = values.get("APP_ADMIN_PASSWORD", password)
-        return {
+        self._remember_secret(values)
+        secret = {
             "apiVersion": "v1",
             "kind": "Secret",
             "metadata": {"name": "notaire-secrets", "namespace": namespace},
             "type": "Opaque",
             "stringData": values,
         }
+        self._secrets[namespace] = secret
+        return secret
+
+    def _remember_secret(self, values: dict) -> None:
+        for value in values.values():
+            if len(value) >= 8 and value not in self.secret_values:
+                self.secret_values.append(value)
+        password = values.get("POSTGRES_PASSWORD", "")
+        self._admin_user = values.get("APP_ADMIN_USER", "admin")
+        self._admin_password = values.get("APP_ADMIN_PASSWORD", password)
 
     def render(self, overlay: Path) -> list:
         binary = self.which("kustomize") or "kustomize"

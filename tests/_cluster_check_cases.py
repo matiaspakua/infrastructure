@@ -7,6 +7,7 @@ PASS is 0, FAIL is 1, NOT RUN is 2. The stand-in git does not read the real hist
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import inspect
 import os
@@ -577,4 +578,75 @@ class ClusterCheckReviewTest(unittest.TestCase):
         self.assertIsNotNone(
             problem,
             "a status without NoNewPrivs and Seccomp must not pass inspection",
+        )
+
+
+class ClusterCheckSecretTest(unittest.TestCase):
+    """Throwaway Secret: MFA key format, and one Secret reused on a lasting volume."""
+
+    def test_mfa_encryption_key_is_standard_base64_of_32_bytes(self):
+        module = load_check()
+        secret = module.Check(0).make_secret("notaire")
+        key = secret["stringData"]["NOTAIRE_MFA_ENCRYPTION_KEY"]
+        try:
+            raw = base64.b64decode(key, validate=True)
+        except Exception as error:
+            self.fail(
+                "NOTAIRE_MFA_ENCRYPTION_KEY must be standard Base64 of 32 bytes: "
+                + str(error)
+            )
+        self.assertEqual(
+            len(raw),
+            32,
+            "NOTAIRE_MFA_ENCRYPTION_KEY must decode to 32 bytes, got " + str(len(raw)),
+        )
+        self.assertEqual(
+            key,
+            base64.b64encode(raw).decode("ascii"),
+            "NOTAIRE_MFA_ENCRYPTION_KEY must be standard Base64, not URL-safe",
+        )
+
+    def test_second_apply_on_the_same_namespace_reuses_the_secret(self):
+        module = load_check()
+        check = module.Check(0)
+        applied: list[str] = []
+
+        def fake_kubectl(args, stdin=None, timeout=120):
+            if stdin and "POSTGRES_PASSWORD" in stdin:
+                applied.append(stdin)
+            return completed(0)
+
+        check.kubectl = fake_kubectl
+        check.render = lambda overlay: []
+        check.rewrite_images = lambda docs: docs
+        check.without_placeholder = lambda docs: docs
+        check.apply_docs = lambda docs: completed(0)
+
+        first = check.apply_release("notaire-r2", module.STAGING, lasting=True)
+        second = check.apply_release("notaire-r2", module.STAGING, lasting=True)
+        self.assertIsNone(first, first)
+        self.assertIsNone(second, second)
+        self.assertEqual(len(applied), 2, "each apply must send the Secret")
+        self.assertEqual(
+            applied[0],
+            applied[1],
+            "the second apply on the same namespace must reuse the Secret; "
+            "the volume keeps the first database password",
+        )
+
+        other: list[str] = []
+
+        def fake_kubectl_other(args, stdin=None, timeout=120):
+            if stdin and "POSTGRES_PASSWORD" in stdin:
+                other.append(stdin)
+            return completed(0)
+
+        check.kubectl = fake_kubectl_other
+        third = check.apply_release("notaire-r3", module.STAGING, lasting=True)
+        self.assertIsNone(third, third)
+        self.assertEqual(len(other), 1)
+        self.assertNotEqual(
+            applied[0],
+            other[0],
+            "a different namespace keeps its own Secret",
         )
