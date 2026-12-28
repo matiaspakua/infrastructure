@@ -31,12 +31,13 @@ and claims no drill (#288).
 
 All commands run in the folder of the installation: Compose takes the project, and so the volume, from the folder name. The
 runbook says so first, because the same command in another folder would start an empty database. Below, `PROD` stands for
-`docker compose -f docker-compose.prod.yml --env-file .env`; the documents write it out in full.
+`docker compose -f docker-compose.prod.yml --env-file .env`, and `HEALTH` for
+`curl -fsS --max-time 10 --retry 12 --retry-delay 5 --retry-connrefused http://localhost/actuator/health`. The documents write both out in full.
 
 | Where | Steps |
 |---|---|
-| Application health is not OK | `curl -fsS http://localhost/actuator/health`; `PROD ps -a`; `docker logs notary-backend --tail 200`; `PROD restart backend`, or `PROD up -d backend` if it is missing; repeat the health curl; if the backend is healthy in `PROD ps` and the proxy still fails, `PROD restart reverse-proxy` |
-| Postgres is not accepting connections | `docker ps -a --filter name=notary-postgres`; `docker logs notary-postgres --tail 200`; `PROD up -d postgres`; `PROD exec -T postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`; `PROD up -d`; the health curl through port 80. Never `down -v` |
+| Application health is not OK | `curl -fsS http://localhost/actuator/health`; `PROD ps -a`; `docker logs notary-backend --tail 200`; `PROD restart backend` (skip it only if `ps -a` shows no backend); `PROD up -d --wait --wait-timeout 180 backend`; `PROD restart reverse-proxy`; `PROD up -d --wait --wait-timeout 180`; `HEALTH` |
+| Postgres is not accepting connections | `docker ps -a --filter name=notary-postgres`; `docker logs notary-postgres --tail 200`; `PROD up -d --wait --wait-timeout 120 postgres`; `PROD exec -T postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`; `PROD up -d --wait --wait-timeout 180`; `HEALTH`. The page says in words never to delete the volume; it does not show the command, because its own test rejects it |
 | Checklist | the health curl through port 80 returns 200; `PROD ps` shows the four services running; the panels line and the owner line stay |
 | BackendDown | the target's state and error at `http://localhost:9090/targets` instead of a curl to port 8080; health through port 80; the log; `PROD restart backend`; for a 401, `PROD up -d --force-recreate backend`, then recreate Prometheus as today |
 | TargetDown | restart that container; if the application network is missing, `PROD up -d`, then `bash infra/scripts/start-infra.sh` |
@@ -45,12 +46,17 @@ runbook says so first, because the same command in another folder would start an
 - `check-infra.sh` reads port 8080, so it cannot exit 0 on production. The checklist stops asking for it. It stays in the panels
   scenario as the way to see the state of the observability stack, with a line that its application section is for development.
 - Development keeps one line in the runbook: use `bash workspace/stack/start.sh`, never on an office's installation.
-- The build must confirm on a real Docker whether the proxy finds a recreated backend. Nginx may keep the old address;
-  that is why the last application step exists. If it is never needed, drop it.
+- **The steps wait, with a limit; the operator does not guess.** `up -d --wait` returns when the services are healthy, and fails
+  when its time is up. A plain `up -d` or `restart` returns before that, so the next check could fail on an installation that is
+  recovering well. `HEALTH` repeats while the proxy answers 502 or 503, because the container's own check does not look at the database
+  and the backend may still be reconnecting. A step that reaches its limit has failed: read the log again and escalate.
+- **The two scenarios are straight lines.** Each step is one inline command, run in order. The first application step is a plain curl without a
+  repeat: it shows the fault, so the page says that it is expected to fail there and that the operator goes on. The proxy is
+  always restarted, because Nginx may keep the old address of the backend; the application is already down at that moment.
 
 ### Build order
 
-1. Red: the tests below. 2. The documents and the message of `start-infra.sh`. 3. Copy the changed files into `notaire/infra/` and run
+1. Red: the tests below, with the corrections named after the test plan. 2. The documents and the message of `start-infra.sh`. 3. Copy the changed files into `notaire/infra/` and run
 `tests/test_production_recovery.py` there, beside the production compose file. Notaire's record holds the delivery order: Notaire's
 start script merges first, then this repository with a merge commit and a tag, then Notaire's pin.
 
@@ -98,10 +104,10 @@ The numbers are those of the intent. This repository proves 9 to 13 and its part
 | Scenario 8 | in Notaire: `workspace/tests/test_stack_installation.py` |
 | Scenario 9 | `tests/test_incident_runbook.py`: every tracked page except change records and dated reports; no command deletes a volume |
 | Scenario 10 | `tests/test_incident_runbook.py`: every current page that shows `kubectl apply` or `kustomize build` of an overlay, found by the command, warns before the first of either, and the warning names the pod restart, the loss and the office. Today it finds `deploy/kustomize/README.md`, `docs/OPERATION.md` and `docs/ENVIRONMENTS.md`. In Notaire, `docs/tests/test_operating_documents.py` holds the same rule, and checks that `docs/300-development/DEPLOYMENT-PLAN.md` links to the section of `docs/200-architecture/209-deployment/README.md` that warns |
-| Scenario 11 | `tests/test_production_recovery.py`: writes a row, stops Postgres, runs the runbook's own commands, reads the row, checks health through the proxy |
-| Scenario 12 | `tests/test_production_recovery.py`: runs the application steps on an unhealthy backend; `tests/test_incident_runbook.py`: no port 8080, 5432 or 3000, no start script in the production steps |
+| Scenario 11 | `tests/test_production_recovery.py`: writes a row, stops Postgres, runs the runbook's own commands in order, reads the row, checks health through the proxy. Every command must exit 0. The waits are the runbook's (`up -d --wait` with a limit before `pg_isready`, `HEALTH` at the end); the test adds none |
+| Scenario 12 | `tests/test_production_recovery.py`: stops the backend and runs the application steps in order. The first one, the health curl, **must fail** with exit 22 (the proxy answers 502 or 504); **every later step must exit 0**, the last health check included. The waits are the runbook's; the test adds none; `tests/test_incident_runbook.py`: no port 8080, 5432 or 3000, no start script in the production steps |
 | Scenario 13 | `tests/test_incident_runbook.py`: the same rule on the checklist and the three alerts |
-| Scenario 14 | in Notaire: `docs/tests/test_operating_documents.py` |
+| Scenario 14 | in Notaire: `docs/tests/test_operating_documents.py`: the manual's link has an anchor, and only the section it names is read |
 | Scenario 15 | in Notaire: `workspace/tests/test_gates_reset_stack.py` |
 | Scenario 16 | `tests/test_incident_runbook.py`: scans the scripts; only `tests/resilience_docker.py` and `tests/test_production_recovery.py` remove volumes, and only of their own project |
 
@@ -113,6 +119,21 @@ configuration in its temporary folder and the copy mounts it, read-only, in thos
 gets a healthy backend, and scenarios 11 and 12 stop before the first step of the runbook. That mount is the only thing the copy adds. It takes the commands from the runbook, so the page
 and the test cannot differ. It needs Notaire beside it and Docker: in a clone of this repository alone it is skipped by name, and in
 Notaire's CI a missing Docker is a failure.
+
+### Corrections for Red
+
+The tests are on the branch. Red corrects these points in them and keeps the rest:
+
+1. **Scenario 12**, `run_runbook_commands` in `tests/test_production_recovery.py`: it requires exit 0 from every command. The application scenario passes
+   a flag that says its first command must be the health curl and must exit 22. If that command succeeds, the test fails, because the fault
+   was not there. Every later command must exit 0. The Postgres scenario does not pass the flag.
+2. **Scenarios 11 and 12**, the same file: the waits come from the runbook, so the test has no sleep or repeat of its own between or after its steps. The
+   time limit of one command goes from 120 to 300 seconds, above the longest limit in the runbook. `setUp` starts the stack with
+   `up -d --wait --wait-timeout 180` and checks that health through the proxy answers 200 before a test stops anything; without that, a first
+   check that fails proves nothing. `tests/test_incident_runbook.py` requires, without Docker, that in both scenarios every `up -d` has `--wait` and
+   `--wait-timeout`, that the step after a `restart` is such an `up`, and that the last command is `HEALTH`.
+3. **Scenarios 11 and 12**, the same copy of the compose file: the stand-ins answer on ports 8080 and 3000, as described above.
+4. **Scenario 14**, in Notaire: `docs/tests/test_operating_documents.py` accepts the link with its anchor and reads only that section. Notaire's record has the detail.
 
 `test_incident_runbook.py` expects the old commands today (`curl http://localhost:8080/actuator/health`). It changes to the new ones; its checks on
 the rota, the drill, the headings and the log commands stay.
@@ -171,7 +192,7 @@ File: `verify.sh`. Add this one line after line 31 (`python3 tests/test_resilien
 python3 tests/test_incident_runbook.py
 ```
 
-- **When:** on the branch `factory/NOTA-2`, before Red runs again. The new tests are already there, so `verify.sh` then fails on them (5 of 7 fail),
+- **When:** on the branch `factory/NOTA-2`, before Red runs again. At `4c241166c524` it is still missing. The new tests are already there, so `verify.sh` then fails on them (5 of 7 fail),
   which is what the red gate expects. It passes again once the documents are corrected.
 - **Why this place:** the test takes under a second and needs neither Docker nor Notaire. The script stops at the first failure, so
   the test must come before the slow Docker one.
