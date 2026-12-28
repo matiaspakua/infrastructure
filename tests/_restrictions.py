@@ -878,6 +878,95 @@ class RestrictionPageTest(unittest.TestCase):
             + undo,
         )
 
+    def test_page_undo_render_path_of_the_previous_release_exists(self):
+        text = page_text()
+        undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
+        self.assertTrue(undo, "the operation page must describe how to undo")
+        match = re.search(r"kustomize build\s+(\S+)", undo)
+        self.assertTrue(match, "undo must render the previous overlay")
+        render_rel = match.group(1)
+        written = INFRA / render_rel
+        obtain = re.search(
+            r"git archive\s+(\S+)\s+deploy/kustomize\s*\|\s*tar -x -C\s+(\S+)",
+            undo,
+        )
+        self.assertTrue(
+            written.is_dir()
+            or (
+                obtain
+                and render_rel
+                == f"{obtain.group(2)}/deploy/kustomize/overlays/staging"
+            ),
+            "the undo render path is missing: " + render_rel,
+        )
+        self.assertIn(
+            "infra-v1.1.2",
+            undo,
+            "undo must name the previous release",
+        )
+        self.assertTrue(
+            obtain,
+            "undo must give the command that obtains the previous release",
+        )
+        self.assertEqual(
+            obtain.group(1),
+            "infra-v1.1.2",
+            "undo must obtain the previous release infra-v1.1.2",
+        )
+        extract_rel = obtain.group(2)
+        if written.is_dir():
+            render_dir = written
+        else:
+            history = subprocess.run(
+                ["git", "rev-parse", "--verify", "infra-v1.1.2^{commit}"],
+                cwd=str(INFRA),
+                capture_output=True,
+                text=True,
+            )
+            if history.returncode != 0:
+                return
+            work = Path(tempfile.mkdtemp(prefix="nota22-undo-page-"))
+            self.addCleanup(shutil.rmtree, work, True)
+            extract = work / extract_rel
+            extract.mkdir(parents=True)
+            archive = subprocess.run(
+                ["git", "archive", "infra-v1.1.2", "deploy/kustomize"],
+                cwd=str(INFRA),
+                capture_output=True,
+            )
+            self.assertEqual(
+                archive.returncode,
+                0,
+                "cannot obtain the previous release: "
+                + (archive.stderr or b"").decode("utf-8", "replace"),
+            )
+            unpack = subprocess.run(
+                ["tar", "-x", "-C", str(extract)],
+                input=archive.stdout,
+                capture_output=True,
+            )
+            self.assertEqual(
+                unpack.returncode,
+                0,
+                unpack.stderr.decode("utf-8", "replace"),
+            )
+            render_dir = work / render_rel
+        self.assertTrue(
+            render_dir.is_dir(),
+            "the undo render path is missing: " + render_rel,
+        )
+        docs = staging.kustomize_build(str(render_dir))
+        names = {
+            (doc.get("metadata") or {}).get("name")
+            for doc in docs
+            if doc.get("kind") == "Deployment"
+        }
+        self.assertEqual(
+            names,
+            {"postgres", "backend", "frontend", "reverse-proxy"},
+            "the previous overlay must render the four services",
+        )
+
     def test_page_undo_folder_question_takes_names_from_the_running_database(self):
         text = page_text()
         undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
