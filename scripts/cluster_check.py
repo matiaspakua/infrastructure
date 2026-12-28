@@ -332,7 +332,7 @@ class Check:
 
     def _restart_counts(self, namespace: str) -> dict[str, int]:
         counts: dict[str, int] = {}
-        for pod in self.pods(namespace):
+        for pod in self.pods(namespace) or []:
             service = self.pod_service(pod)
             for container in (pod.get("status") or {}).get("containerStatuses") or []:
                 counts[self._container_key(service, container)] = int(
@@ -348,14 +348,14 @@ class Check:
                 service = key.split("/", 1)[0]
                 self.say(f"NOTE {service}: restarted {count} time(s) before ready")
 
-    def pods(self, namespace: str) -> list:
+    def pods(self, namespace: str) -> list | None:
         result = self.kubectl(["-n", namespace, "get", "pods", "-o", "json"], timeout=30)
-        if result.returncode != 0 or not result.stdout.strip():
-            return []
+        if result.returncode != 0 or not (result.stdout or "").strip():
+            return None
         try:
             data = json.loads(result.stdout)
         except json.JSONDecodeError:
-            return []
+            return None
         return list(data.get("items") or [])
 
     def pod_service(self, pod: dict) -> str:
@@ -368,6 +368,10 @@ class Check:
 
     def inspect_pods(self, namespace: str) -> tuple[str, str] | None:
         items = self.pods(namespace)
+        if items is None:
+            return "cluster", "pods could not be listed"
+        if not items:
+            return "cluster", "no pods are present"
         baseline = self._ready_restarts.get(namespace)
         if baseline is None:
             self._record_ready_restarts(namespace)
@@ -439,7 +443,7 @@ class Check:
                 return service, "process is root"
             if uid != str(expected["user"]):
                 return service, f"process user is {uid}, not {expected['user']}"
-            if cap and set(cap) != {"0"}:
+            if not cap or set(cap) != {"0"}:
                 return service, "effective capabilities are not empty"
             if nnp != "1":
                 return service, "privilege escalation is still allowed"
@@ -610,7 +614,27 @@ class Check:
         )
         return kept
 
-    def apply_release(self, namespace: str, overlay: Path, lasting: bool = False) -> tuple[str, str] | None:
+    def with_pgdata(self, docs: list, pgdata: str) -> list:
+        for doc in docs:
+            if doc.get("kind") != "Deployment":
+                continue
+            if (doc.get("metadata") or {}).get("name") != "postgres":
+                continue
+            spec = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
+            for container in spec.get("containers") or []:
+                env = list(container.get("env") or [])
+                env = [item for item in env if item.get("name") != "PGDATA"]
+                env.append({"name": "PGDATA", "value": pgdata})
+                container["env"] = env
+        return docs
+
+    def apply_release(
+        self,
+        namespace: str,
+        overlay: Path,
+        lasting: bool = False,
+        pgdata: str | None = None,
+    ) -> tuple[str, str] | None:
         self.ensure_namespace(namespace)
         secret = self.make_secret(namespace)
         applied = self.kubectl(
@@ -626,6 +650,8 @@ class Check:
             return "cluster", str(error)
         if lasting:
             docs = self.with_lasting_volume(docs)
+        if pgdata:
+            docs = self.with_pgdata(docs, pgdata)
         for doc in docs:
             meta = doc.setdefault("metadata", {})
             meta["namespace"] = namespace
@@ -775,21 +801,16 @@ class Check:
         except RuntimeError as error:
             return self.fail("postgres", str(error))
         self.scale(namespace, 0)
-        problem = self.apply_release(namespace, overlay_old, lasting=True)
+        nested = (
+            "/var/lib/postgresql/data/pgdata"
+            if folder.rstrip("/").endswith("/pgdata")
+            else None
+        )
+        problem = self.apply_release(
+            namespace, overlay_old, lasting=True, pgdata=nested
+        )
         if problem:
             return self.fail(*problem)
-        if folder.rstrip("/").endswith("/pgdata"):
-            self.kubectl(
-                [
-                    "-n",
-                    namespace,
-                    "set",
-                    "env",
-                    "deploy/postgres",
-                    "PGDATA=/var/lib/postgresql/data/pgdata",
-                ],
-                timeout=60,
-            )
         problem = self.wait_ready(namespace)
         if problem:
             return self.fail(*problem)

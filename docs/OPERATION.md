@@ -283,10 +283,11 @@ test -s notaire-before-update.sql
 
 ## Undo
 
-Ask which data folder the hardened database used, while it is still running:
+Ask which data folder the hardened database used, while it is still running.
+The question takes the user and the database name from the running database:
 
 ```bash
-kubectl -n notaire exec deploy/postgres -- psql -tAc 'show data_directory'
+kubectl -n notaire exec deploy/postgres -- sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "show data_directory"'
 ```
 
 Then scale the services to 0 and wait until no pod remains. Going back also
@@ -297,13 +298,17 @@ kubectl -n notaire scale deploy/postgres deploy/backend deploy/frontend deploy/r
 kubectl -n notaire wait --for=delete pod --all --timeout=180s
 ```
 
-Apply the previous overlay without the placeholder Secret. If the folder answer
-was `/var/lib/postgresql/data/pgdata`, point the previous release at that nested
-folder:
+If the folder answer was `/var/lib/postgresql/data/pgdata`, point the previous
+release at that nested folder while the services are still stopped, before the
+previous database starts:
 
 ```bash
 kubectl -n notaire set env deploy/postgres PGDATA=/var/lib/postgresql/data/pgdata
 ```
+
+Then apply the previous overlay without the placeholder Secret. If that apply
+replaces the nested-folder setting, set `PGDATA` again while postgres is still
+stopped, before the previous database starts.
 
 4. Reach the app only through the reverse-proxy LoadBalancer. A published image
    does **not** mean the cluster was updated: apply is a separate manual step.

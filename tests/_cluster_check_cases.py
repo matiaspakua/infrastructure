@@ -510,8 +510,11 @@ class ClusterCheckReviewTest(unittest.TestCase):
         def fake_extract():
             return module.STAGING
 
-        def fake_apply(namespace, overlay, lasting=False):
-            calls.append("apply lasting" if lasting else "apply")
+        def fake_apply(namespace, overlay, lasting=False, pgdata=None):
+            mark = "apply lasting" if lasting else "apply"
+            if pgdata:
+                mark += " PGDATA=" + pgdata
+            calls.append(mark)
             return None
 
         def fake_wait(namespace):
@@ -563,6 +566,106 @@ class ClusterCheckReviewTest(unittest.TestCase):
             "undo must set the nested folder for the previous release: " + str(calls),
         )
 
+    def test_undo_sets_the_nested_folder_before_the_previous_database_starts(self):
+        module = load_check()
+        check = module.Check(0)
+        calls: list[str] = []
+
+        def fake_extract():
+            return module.STAGING
+
+        def fake_apply(namespace, overlay, lasting=False, pgdata=None):
+            mark = "apply"
+            if lasting:
+                mark += " lasting"
+            if pgdata:
+                mark += " PGDATA=" + pgdata
+            calls.append(mark)
+            return None
+
+        def fake_wait(namespace):
+            calls.append("wait")
+            return None
+
+        def fake_counts(namespace):
+            calls.append("counts")
+            return "t=1", "h"
+
+        def fake_sql(namespace, statement):
+            calls.append("sql " + statement)
+            return "/var/lib/postgresql/data/pgdata"
+
+        def fake_kubectl(args, stdin=None, timeout=120):
+            calls.append("kubectl " + " ".join(args))
+            return completed(0)
+
+        def fake_scale(namespace, replicas):
+            calls.append(f"scale {replicas}")
+
+        check.extract_previous = fake_extract
+        check.apply_release = fake_apply
+        check.wait_ready = fake_wait
+        check.counts = fake_counts
+        check.sql = fake_sql
+        check.kubectl = fake_kubectl
+        check.scale = fake_scale
+        code = check.run_lasting("notaire-r3", "hardened")
+        self.assertEqual(code, module.PASS, calls)
+        stop_at = next(
+            (index for index, item in enumerate(calls) if item == "scale 0"),
+            -1,
+        )
+        set_at = next(
+            (
+                index
+                for index, item in enumerate(calls)
+                if "PGDATA=/var/lib/postgresql/data/pgdata" in item
+            ),
+            -1,
+        )
+        undo_apply_at = max(
+            (index for index, item in enumerate(calls) if item.startswith("apply")),
+            default=-1,
+        )
+        self.assertGreaterEqual(stop_at, 0, "undo must stop the services: " + str(calls))
+        self.assertGreaterEqual(
+            set_at,
+            0,
+            "undo must set the nested folder before the previous database starts: "
+            + str(calls),
+        )
+        self.assertGreaterEqual(undo_apply_at, 0, "undo must apply the previous release: " + str(calls))
+        self.assertLess(
+            stop_at,
+            set_at,
+            "undo must set the nested folder while the services are stopped: " + str(calls),
+        )
+        self.assertLessEqual(
+            set_at,
+            undo_apply_at,
+            "apply must not happen before the nested folder is set: " + str(calls),
+        )
+        docs = check.with_pgdata(
+            [
+                {
+                    "kind": "Deployment",
+                    "metadata": {"name": "postgres"},
+                    "spec": {
+                        "template": {
+                            "spec": {"containers": [{"name": "postgres", "env": []}]}
+                        }
+                    },
+                }
+            ],
+            "/var/lib/postgresql/data/pgdata",
+        )
+        env = docs[0]["spec"]["template"]["spec"]["containers"][0]["env"]
+        self.assertIn(
+            {"name": "PGDATA", "value": "/var/lib/postgresql/data/pgdata"},
+            env,
+            "the previous release must start with the nested folder already set",
+        )
+
     def test_missing_privilege_and_filter_fields_are_a_fail(self):
         module = load_check()
         check = module.Check(0)
@@ -584,6 +687,53 @@ class ClusterCheckReviewTest(unittest.TestCase):
         self.assertIsNotNone(
             problem,
             "a status without NoNewPrivs and Seccomp must not pass inspection",
+        )
+
+    def test_missing_capability_field_is_a_fail(self):
+        module = load_check()
+        check = module.Check(0)
+
+        def fake_exec(namespace, service, argv):
+            if argv[:2] == ["cat", "/proc/1/status"]:
+                uid = module.SERVICES[service]["user"]
+                text = (
+                    f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n"
+                    "NoNewPrivs:\t1\n"
+                    "Seccomp:\t2\n"
+                )
+                return completed(0, text)
+            if argv and argv[0] == "touch":
+                path = argv[1] if len(argv) > 1 else ""
+                if path == module.SERVICES[service]["outside"]:
+                    return completed(1, "", "Read-only file system")
+                return completed(0)
+            return completed(0)
+
+        check.exec_in = fake_exec
+        problem = check.inspect_restrictions("notaire")
+        self.assertIsNotNone(
+            problem,
+            "a status without the capability field must not pass inspection",
+        )
+
+    def test_empty_pod_list_after_ready_is_a_fail(self):
+        module = load_check()
+        check = module.Check(0)
+        check.pods = lambda namespace: []
+        problem = check.inspect_pods("notaire")
+        self.assertIsNotNone(
+            problem,
+            "an empty pod list after readiness must not pass inspection",
+        )
+
+    def test_unreadable_pod_list_after_ready_is_a_fail(self):
+        module = load_check()
+        check = module.Check(0)
+        check.kubectl = lambda args, stdin=None, timeout=120: completed(1, "", "unreadable")
+        problem = check.inspect_pods("notaire")
+        self.assertIsNotNone(
+            problem,
+            "an unreadable pod list after readiness must not pass inspection",
         )
 
 

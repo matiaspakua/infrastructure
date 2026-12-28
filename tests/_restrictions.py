@@ -828,6 +828,39 @@ class RestrictionPageTest(unittest.TestCase):
             "undo must give the command that points the previous release at the nested folder",
         )
 
+    def test_page_undo_sets_the_nested_folder_before_the_previous_database_starts(self):
+        text = page_text()
+        undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
+        self.assertTrue(undo, "the operation page must describe how to undo")
+        lowered = undo.lower()
+        set_at = undo.find("PGDATA=/var/lib/postgresql/data/pgdata")
+        apply_at = lowered.find("apply the previous overlay")
+        self.assertGreaterEqual(set_at, 0, "undo must point the previous release at the nested folder")
+        self.assertGreaterEqual(apply_at, 0, "undo must apply the previous overlay")
+        self.assertLess(
+            set_at,
+            apply_at,
+            "the page must set the nested folder before the previous overlay is applied",
+        )
+        self.assertIn(
+            "before",
+            lowered,
+            "the page must say the nested folder is set before the previous database starts",
+        )
+
+    def test_page_undo_folder_question_takes_names_from_the_running_database(self):
+        text = page_text()
+        undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
+        folder_lines = [
+            line.strip() for line in undo.splitlines() if "show data_directory" in line
+        ]
+        self.assertTrue(folder_lines, "undo must ask which data folder is in use")
+        line = folder_lines[0]
+        self.assertTrue(
+            "sh -c" in line and "$POSTGRES_USER" in line and "$POSTGRES_DB" in line,
+            "the folder question must read POSTGRES_USER and POSTGRES_DB inside the running database",
+        )
+
     def test_page_asks_for_a_verified_copy_before_applying(self):
         text = page_text()
         update = section_after(text, "## Update")
