@@ -348,6 +348,7 @@ def overlay_patch(service: str, restriction: str, loosen: bool) -> str:
         "kind: Deployment\n"
         "metadata:\n"
         f"  name: {service}\n"
+        "  namespace: notaire\n"
         f"{body}"
     )
 

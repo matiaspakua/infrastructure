@@ -80,7 +80,7 @@ def kustomize_build(path: str) -> list:
     try:
         binary = find_kustomize()
     except FileNotFoundError as error:
-        raise unittest.SkipTest(str(error)) from error
+        raise AssertionError(str(error)) from error
     result = subprocess.run(
         [binary, "build", path],
         check=False,

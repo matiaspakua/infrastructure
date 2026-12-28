@@ -229,17 +229,77 @@ Needs `kustomize` v5+ and a Kubernetes cluster (not provided here).
      --from-literal=ACTUATOR_USER=... --from-literal=ACTUATOR_PASSWORD=... \
      --from-literal=APP_ADMIN_USER=... --from-literal=APP_ADMIN_PASSWORD=... \
      --from-literal=POSTGRES_EXPORTER_USER=... --from-literal=POSTGRES_EXPORTER_PASSWORD=... \
+     --from-literal=NOTAIRE_MFA_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
      --dry-run=client -o yaml | kubectl apply -f -
    ```
 
-3. Render, validate and apply:
+3. Render, validate and apply. Leave the placeholder Secret out of the apply,
+   so the real Secret is not overwritten:
 
 ```bash
 bash scripts/validate-manifests.sh
-kustomize build deploy/kustomize/overlays/staging | kubectl apply -f -
-kustomize build deploy/kustomize/overlays/prod | kubectl apply -f -
+kustomize build deploy/kustomize/overlays/staging > rendered-staging.yaml
+python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-staging.yaml")) if d]; kept=[d for d in docs if not (d.get("kind")=="Secret" and (d.get("metadata") or {}).get("name")=="notaire-secrets")]; yaml.safe_dump_all(kept, open("rendered-staging-no-secret.yaml","w"), sort_keys=False)'
+kubectl apply -f rendered-staging-no-secret.yaml
+kustomize build deploy/kustomize/overlays/prod > rendered-prod.yaml
+python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-prod.yaml")) if d]; kept=[d for d in docs if not (d.get("kind")=="Secret" and (d.get("metadata") or {}).get("name")=="notaire-secrets")]; yaml.safe_dump_all(kept, open("rendered-prod-no-secret.yaml","w"), sort_keys=False)'
+kubectl apply -f rendered-prod-no-secret.yaml
 python3 tests/test_staging_kustomize.py
 ```
+
+The four services run as a user that is not root, on a read-only file system,
+with no privilege escalation, no capabilities and the default system call
+filter:
+
+| Service | User | Writable places |
+|---------|------|-----------------|
+| postgres | 999 | `/var/lib/postgresql/data`, `/var/run/postgresql` |
+| backend | 1000 | `/tmp` |
+| frontend | 1001 | none |
+| reverse-proxy | 101 | `/tmp` |
+
+Show that the restrictions are active:
+
+```bash
+kubectl -n notaire get deploy postgres backend frontend reverse-proxy -o yaml | grep -A20 securityContext
+kubectl -n notaire exec deploy/backend -- cat /proc/1/status
+```
+
+## Update
+
+The Kubernetes database sits on temporary storage. An update of a running
+installation **erases** that database unless a verified copy exists first.
+
+1. Copy the database and verify the copy before anything is applied:
+
+```bash
+kubectl -n notaire exec deploy/postgres -- pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > notaire-before-update.sql
+test -s notaire-before-update.sql
+```
+
+2. Only after that verified copy, apply the new release as in the staging
+   steps above (`kubectl apply` of the rendered overlay without the placeholder
+   Secret).
+
+## Undo
+
+Scale the services to 0 and wait until no pod remains. Going back also brings
+back the rolling update, so two database pods must not open one volume.
+
+```bash
+kubectl -n notaire scale deploy/postgres deploy/backend deploy/frontend deploy/reverse-proxy --replicas=0
+kubectl -n notaire wait --for=delete pod --all --timeout=180s
+```
+
+Ask which data folder the hardened database used, before undoing:
+
+```bash
+kubectl -n notaire exec deploy/postgres -- psql -tAc 'show data_directory'
+```
+
+If the answer is `/var/lib/postgresql/data/pgdata`, the previous release needs
+`PGDATA=/var/lib/postgresql/data/pgdata`. Then apply the previous overlay
+without the placeholder Secret.
 
 4. Reach the app only through the reverse-proxy LoadBalancer. A published image
    does **not** mean the cluster was updated: apply is a separate manual step.
@@ -288,5 +348,4 @@ directory of that name. Remove it before packaging.
 ## Rollback
 
 Observability: `docker compose ... down`, redeploy the previous revision of `infra/`
-and start again; volumes persist. Staging: re-apply the previous overlay revision
-(`git checkout <rev> -- infra/deploy && kubectl apply -k ...`).
+and start again; volumes persist. Staging: follow **Undo** above.

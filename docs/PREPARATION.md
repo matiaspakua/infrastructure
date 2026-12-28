@@ -12,6 +12,7 @@ What you need before running anything in `infra/`. Next: [CONFIGURATION](CONFIGU
 | Linux hosts: `sysctl vm.max_map_count=262144` | SonarQube's embedded search | SonarQube |
 | The Notaire application running | the stack joins its Docker network and scrapes it | observability stack |
 | `kustomize` v5+ and `kubectl` | render and apply the manifests | staging and prod deploy |
+| `kind`, Docker, and `python3 scripts/cluster_check.py` | prove the four services on a throwaway cluster | optional; CI runs it |
 | `kubeconform` | schema-check the rendered manifests (`scripts/validate-manifests.sh`) | manifest validation |
 | Python 3 + PyYAML | static guard tests | local checks |
 | `k6` | load test; `K6_PROFILE=smoke` or `K6_PROFILE=load` | performance |

@@ -91,11 +91,15 @@ CD publishes images; apply is manual.
 Both overlays keep the base replica count of 1. Raise it only after a capacity
 review; the k6 report records one host, not a cluster.
 
+The four services run as users 999, 1000, 1001 and 101, on a read-only file
+system, with the writable places named on the operation page.
+
 ```bash
 bash scripts/validate-manifests.sh
 kustomize build deploy/kustomize/overlays/staging
 kustomize build deploy/kustomize/overlays/prod
-kubectl apply -k deploy/kustomize/overlays/staging   # or overlays/prod
+# Create the real Secret first. Render the overlay, drop the placeholder
+# Secret, then kubectl apply -f of that render. Do not apply the overlay as a whole.
 ```
 
 The API in both overlays sets `ENVIRONMENT=production` and

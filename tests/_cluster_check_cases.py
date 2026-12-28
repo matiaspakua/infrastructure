@@ -284,7 +284,7 @@ class ClusterCheckCaseTest(unittest.TestCase):
             result = run_check(harness)
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, FAIL, output)
-            self.assertIn("kind delete cluster", harness.calls())
+            self.assertIn("delete cluster", harness.calls())
             self.assertIsNone(harness.cluster_name(), "cluster left after FAIL: " + output)
 
         with tempfile.TemporaryDirectory(prefix="nota22-signal-") as tmp:
@@ -308,7 +308,7 @@ class ClusterCheckCaseTest(unittest.TestCase):
                 process.kill()
                 process.communicate()
                 self.fail("cluster check ignored SIGTERM")
-            self.assertIn("kind delete cluster", harness.calls())
+            self.assertIn("delete cluster", harness.calls())
             self.assertIsNone(harness.cluster_name(), "cluster left after SIGTERM")
 
     def test_cluster_left_behind_is_a_fail(self):

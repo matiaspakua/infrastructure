@@ -15,6 +15,12 @@ spec:
       labels:
         app: frontend
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: frontend
           # Base image name; staging overlay pins GHCR SHA tag (#901 / #1043).
@@ -34,6 +40,12 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 15
             failureThreshold: 10
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           resources:
             requests:
               memory: 256Mi

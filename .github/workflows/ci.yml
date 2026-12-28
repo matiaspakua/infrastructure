@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
 
 jobs:
   verify:
@@ -15,6 +17,10 @@ jobs:
           python-version: "3.12"
       - name: Install test deps
         run: pip install pyyaml
+      - name: Install kustomize
+        run: |
+          curl -sSL -o /tmp/kustomize.tgz https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.6.0/kustomize_v5.6.0_linux_amd64.tar.gz
+          tar -xzf /tmp/kustomize.tgz -C /usr/local/bin
       - name: Module verify
         env:
           REQUIRE_DOCKER: "1"
@@ -22,9 +28,47 @@ jobs:
       - name: Compose config
         run: docker compose -f observability/docker-compose.yml config >/dev/null
       - name: Kustomize build (base)
+        run: kustomize build deploy/kustomize/base >/dev/null
+
+  manifest-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Trivy 0.75.0
         run: |
-          if command -v kustomize >/dev/null 2>&1; then
-            kustomize build deploy/kustomize/base >/dev/null
-          else
-            npx --yes @kubernetes/kustomize build deploy/kustomize/base >/dev/null || true
-          fi
+          curl -sSL -o /tmp/trivy.tgz https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz
+          tar -xzf /tmp/trivy.tgz -C /usr/local/bin trivy
+      - name: manifest scan
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 deploy
+
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: matiaspakua/notaire
+          path: notaire
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test deps
+        run: pip install pyyaml
+      - name: Install kind and kustomize
+        run: |
+          curl -sSL -o /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
+          chmod +x /usr/local/bin/kind
+          curl -sSL -o /tmp/kustomize.tgz https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.6.0/kustomize_v5.6.0_linux_amd64.tar.gz
+          tar -xzf /tmp/kustomize.tgz -C /usr/local/bin
+      - name: Build Notaire images
+        run: |
+          docker build -t notaire-backend:local notaire/backend-api
+          docker build -t notaire-frontend:local notaire/frontend
+      - name: Cluster check
+        env:
+          BACKEND_IMAGE: notaire-backend:local
+          FRONTEND_IMAGE: notaire-frontend:local
+        run: python3 scripts/cluster_check.py
