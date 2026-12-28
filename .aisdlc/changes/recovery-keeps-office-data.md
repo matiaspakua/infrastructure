@@ -106,7 +106,11 @@ The numbers are those of the intent. This repository proves 9 to 13 and its part
 | Scenario 16 | `tests/test_incident_runbook.py`: scans the scripts; only `tests/resilience_docker.py` and `tests/test_production_recovery.py` remove volumes, and only of their own project |
 
 `test_production_recovery.py` works on a changed copy of Notaire's production compose file: throwaway project, own container names, a free
-port, and the pinned Nginx image in place of the backend and the frontend. It takes the commands from the runbook, so the page
+port, and the pinned Nginx image in place of the backend and the frontend. The copy keeps the real health checks, which call port 8080 in
+the backend and port 3000 in the frontend, so the two stand-ins must answer there: the test writes a small Nginx
+configuration in its temporary folder and the copy mounts it, read-only, in those two services. On 8080 it answers `/actuator/health` and
+`/actuator/health/liveness` with 200 and `{"status":"UP"}`; on 3000 it answers `/` with 200. Without it `up` never
+gets a healthy backend, and scenarios 11 and 12 stop before the first step of the runbook. That mount is the only thing the copy adds. It takes the commands from the runbook, so the page
 and the test cannot differ. It needs Notaire beside it and Docker: in a clone of this repository alone it is skipped by name, and in
 Notaire's CI a missing Docker is a failure.
 
@@ -156,15 +160,26 @@ The change gives nobody a right they did not have. What remains: the database on
 
 ## For a person before the build
 
-`verify.sh` does not run the runbook test, and no agent may change that file. Add this line after line 31
-(`python3 tests/test_resilience_copies.py`) and before `python3 tests/resilience_docker.py`:
+**Decided: `verify.sh` runs the runbook test, and a person adds the line.** Red asked this on 2026-12-28. The red gate needs
+`verify.sh` to fail before the build, and `verify.sh` does not run `tests/test_incident_runbook.py`, so today it passes and proves nothing about this
+change. No agent may write that file, and no stage of this plan does.
+
+File: `verify.sh`. Add this one line after line 31 (`python3 tests/test_resilience_copies.py`) and before line 32
+(`python3 tests/resilience_docker.py`):
 
 ```bash
 python3 tests/test_incident_runbook.py
 ```
 
-The test exists and passes today, so the line is safe to add now. `test_production_recovery.py` needs no line: it needs Notaire beside it, and
-Notaire's CI runs every test of `infra/tests`.
+- **When:** on the branch `factory/NOTA-2`, before Red runs again. The new tests are already there, so `verify.sh` then fails on them (5 of 7 fail),
+  which is what the red gate expects. It passes again once the documents are corrected.
+- **Why this place:** the test takes under a second and needs neither Docker nor Notaire. The script stops at the first failure, so
+  the test must come before the slow Docker one.
+- **Not chosen:** moving these tests into a file that `verify.sh` already runs. It would turn the gate red without a person's
+  decision on what the gate runs, and the runbook test of #288 would still never run in this repository's CI.
+- **Until the line is there,** Red cannot pass its gate in this repository. No agent works around it, and Red has nothing left to ask about it.
+
+`test_production_recovery.py` needs no line: it needs Notaire beside it, and Notaire's CI runs every test of `infra/tests`.
 
 ## Open questions
 
