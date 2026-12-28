@@ -25,6 +25,7 @@ NGINX = "nginx:1.27.5-alpine"
 HEALTH_ONCE = "curl -fsS http://localhost/actuator/health"
 STANDIN = """server {
     listen 8080;
+    listen [::]:8080;
     location = /actuator/health {
         default_type application/json;
         return 200 '{"status":"UP"}';
@@ -36,6 +37,7 @@ STANDIN = """server {
 }
 server {
     listen 3000;
+    listen [::]:3000;
     location = / {
         return 200 'ok';
     }
