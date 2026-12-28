@@ -14,8 +14,11 @@ tells the operator to remove volumes. The Kubernetes pages do not say, before th
 
 - **Incident runbook.** The application and Postgres scenarios and the checklist work on `docker-compose.prod.yml`.
 - **Alerts.** BackendDown, TargetDown and HostDiskLow need no unpublished port, no start script and no volume removal.
-- **Kubernetes.** `deploy/kustomize/README.md` and `docs/OPERATION.md` say, before the first deploy command, that a restart of the database's pod loses the
-  database (#2489), and that this installation must not hold an office's data.
+- **Kubernetes.** `deploy/kustomize/README.md`, `docs/OPERATION.md` and `docs/ENVIRONMENTS.md` say that a restart of the database's pod loses the
+  database (#2489), and that this installation must not hold an office's data. The warning stands before the first `kustomize build` of an
+  overlay or `kubectl apply`, whichever comes first: above "Quick start" in the README, at the top of "Staging deployment
+  (Kustomize)" in OPERATION, and above the render and apply steps in ENVIRONMENTS (lines 98-103). Notaire's record does the same
+  for `docs/200-architecture/209-deployment/README.md` and `docs/300-development/DEPLOYMENT-PLAN.md`.
 - **`scripts/start-infra.sh`** and the troubleshooting page, when the application network is missing, name the production command
   for an office and the start script for development. In `docs/OPERATION.md`, "Prometheus cannot scrape the backend" marks its two
   commands on port 8080 as development and points to the BackendDown alert for production.
@@ -94,7 +97,7 @@ The numbers are those of the intent. This repository proves 9 to 13 and its part
 | Scenario 7 | in Notaire: `workspace/tests/test_stack_installation.py` |
 | Scenario 8 | in Notaire: `workspace/tests/test_stack_installation.py` |
 | Scenario 9 | `tests/test_incident_runbook.py`: every tracked page except change records and dated reports; no command deletes a volume |
-| Scenario 10 | `tests/test_incident_runbook.py`: in both Kubernetes pages the warning comes before the first `kubectl apply`, and names the pod restart, the loss and the office |
+| Scenario 10 | `tests/test_incident_runbook.py`: every current page that shows `kubectl apply` or `kustomize build` of an overlay, found by the command, warns before the first of either, and the warning names the pod restart, the loss and the office. Today it finds `deploy/kustomize/README.md`, `docs/OPERATION.md` and `docs/ENVIRONMENTS.md`. In Notaire, `docs/tests/test_operating_documents.py` holds the same rule, and checks that `docs/300-development/DEPLOYMENT-PLAN.md` links to the section of `docs/200-architecture/209-deployment/README.md` that warns |
 | Scenario 11 | `tests/test_production_recovery.py`: writes a row, stops Postgres, runs the runbook's own commands, reads the row, checks health through the proxy |
 | Scenario 12 | `tests/test_production_recovery.py`: runs the application steps on an unhealthy backend; `tests/test_incident_runbook.py`: no port 8080, 5432 or 3000, no start script in the production steps |
 | Scenario 13 | `tests/test_incident_runbook.py`: the same rule on the checklist and the three alerts |
@@ -109,6 +112,11 @@ Notaire's CI a missing Docker is a failure.
 
 `test_incident_runbook.py` expects the old commands today (`curl http://localhost:8080/actuator/health`). It changes to the new ones; its checks on
 the rota, the drill, the headings and the log commands stay.
+
+For scenario 10 it searches every tracked Markdown page, except change records, dated reports and the changelog, for
+`kubectl apply`, or for `kustomize build` with a path under `overlays/` as its argument. It has no list of pages. It fails if it finds none, because
+this repository holds the deploy steps: an empty search would prove nothing. A sentence that only names the tool does not count, such
+as line 154 of `docs/OPERATION.md`, which says what `validate-manifests.sh` runs.
 
 ## Traceability
 
@@ -139,6 +147,7 @@ The change gives nobody a right they did not have. What remains: the database on
 - `docs/INCIDENT-RUNBOOK.md`
 - `docs/ALERT-RUNBOOKS.md`
 - `docs/OPERATION.md`
+- `docs/ENVIRONMENTS.md`
 - `deploy/kustomize/README.md`
 - `scripts/start-infra.sh`
 - `tests/test_incident_runbook.py`
