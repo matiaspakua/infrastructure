@@ -59,10 +59,13 @@ jobs:
         run: pip install pyyaml
       - name: Install kind and kustomize
         run: |
-          curl -sSL -o /usr/local/bin/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
-          chmod +x /usr/local/bin/kind
+          # A folder of the job's own: the runner already has a kind in /usr/local/bin that this user may not change.
+          mkdir -p "$HOME/bin"
+          curl -sSL -o "$HOME/bin/kind" https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
+          chmod +x "$HOME/bin/kind"
           curl -sSL -o /tmp/kustomize.tgz https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.6.0/kustomize_v5.6.0_linux_amd64.tar.gz
-          tar -xzf /tmp/kustomize.tgz -C /usr/local/bin
+          tar -xzf /tmp/kustomize.tgz -C "$HOME/bin"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
       - name: Build Notaire images
         run: |
           docker build -t notaire-backend:local -f notaire/backend-api/Dockerfile notaire
