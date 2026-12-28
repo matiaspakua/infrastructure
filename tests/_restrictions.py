@@ -505,6 +505,19 @@ class RestrictionManifestTest(unittest.TestCase):
             "a scan or render that ends in || true can never fail",
         )
 
+    def test_ci_builds_the_backend_from_the_repository_root(self):
+        text = CI.read_text(encoding="utf-8")
+        self.assertNotRegex(
+            text,
+            r"docker build -t notaire-backend:local notaire/backend-api\b",
+            "the backend image must not use backend-api as its build context",
+        )
+        self.assertRegex(
+            text,
+            r"docker build -t notaire-backend:local -f notaire/backend-api/Dockerfile notaire\b",
+            "the backend image needs the Notaire repository root as its context",
+        )
+
     def test_no_finding_is_suppressed(self):
         ignores = list(INFRA.glob(".trivyignore*")) + list(INFRA.glob("**/.trivyignore*"))
         self.assertEqual(ignores, [], f"Trivy ignore files are refused: {ignores}")

@@ -65,7 +65,7 @@ jobs:
           tar -xzf /tmp/kustomize.tgz -C /usr/local/bin
       - name: Build Notaire images
         run: |
-          docker build -t notaire-backend:local notaire/backend-api
+          docker build -t notaire-backend:local -f notaire/backend-api/Dockerfile notaire
           docker build -t notaire-frontend:local notaire/frontend
       - name: Cluster check
         env:

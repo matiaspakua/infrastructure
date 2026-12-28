@@ -8,6 +8,7 @@ Issue #2641, NOTA-22.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import secrets
@@ -87,6 +88,8 @@ class Check:
         self.cluster: str | None = None
         self.created = False
         self.secret_values: list[str] = []
+        self._secrets: dict[str, dict] = {}
+        self._ready_restarts: dict[str, dict[str, int]] = {}
         self.env = os.environ.copy()
 
     def say(self, text: str) -> None:
@@ -199,6 +202,11 @@ class Check:
         return keys or list(SECRET_KEYS)
 
     def make_secret(self, namespace: str) -> dict:
+        cached = self._secrets.get(namespace)
+        if cached is not None:
+            values = cached["stringData"]
+            self._remember_secret(values)
+            return cached
         values = {}
         db = "nota22"
         user = "nota22"
@@ -213,23 +221,31 @@ class Check:
             elif key == "JWT_SECRET":
                 values[key] = secrets.token_urlsafe(32)
             elif key == "NOTAIRE_MFA_ENCRYPTION_KEY":
-                values[key] = secrets.token_urlsafe(32)
+                values[key] = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
             elif key.endswith("PASSWORD"):
                 values[key] = password if key == "POSTGRES_PASSWORD" else secrets.token_urlsafe(18)
             elif key.endswith("USER"):
                 values[key] = "nota22" + key.lower()[:6]
             else:
                 values[key] = secrets.token_urlsafe(16)
-        self.secret_values = [value for value in values.values() if len(value) >= 8]
-        self._admin_user = values.get("APP_ADMIN_USER", "admin")
-        self._admin_password = values.get("APP_ADMIN_PASSWORD", password)
-        return {
+        self._remember_secret(values)
+        secret = {
             "apiVersion": "v1",
             "kind": "Secret",
             "metadata": {"name": "notaire-secrets", "namespace": namespace},
             "type": "Opaque",
             "stringData": values,
         }
+        self._secrets[namespace] = secret
+        return secret
+
+    def _remember_secret(self, values: dict) -> None:
+        for value in values.values():
+            if len(value) >= 8 and value not in self.secret_values:
+                self.secret_values.append(value)
+        password = values.get("POSTGRES_PASSWORD", "")
+        self._admin_user = values.get("APP_ADMIN_USER", "admin")
+        self._admin_password = values.get("APP_ADMIN_PASSWORD", password)
 
     def render(self, overlay: Path) -> list:
         binary = self.which("kustomize") or "kustomize"
@@ -291,11 +307,9 @@ class Check:
                 [
                     "-n",
                     namespace,
-                    "wait",
-                    "--for=condition=Ready",
-                    "pod",
-                    "-l",
-                    f"app={service}",
+                    "rollout",
+                    "status",
+                    f"deploy/{service}",
                     f"--timeout={remaining}s",
                 ],
                 timeout=remaining + 20,
@@ -310,7 +324,29 @@ class Check:
                 return named, reason or "is not ready"
         if time.time() > deadline:
             return last, "is not ready"
+        self._record_ready_restarts(namespace)
         return None
+
+    def _container_key(self, service: str, container: dict) -> str:
+        return f"{service}/{container.get('name') or service}"
+
+    def _restart_counts(self, namespace: str) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for pod in self.pods(namespace):
+            service = self.pod_service(pod)
+            for container in (pod.get("status") or {}).get("containerStatuses") or []:
+                counts[self._container_key(service, container)] = int(
+                    container.get("restartCount") or 0
+                )
+        return counts
+
+    def _record_ready_restarts(self, namespace: str) -> None:
+        counts = self._restart_counts(namespace)
+        self._ready_restarts[namespace] = counts
+        for key, count in counts.items():
+            if count > 0:
+                service = key.split("/", 1)[0]
+                self.say(f"NOTE {service}: restarted {count} time(s) before ready")
 
     def pods(self, namespace: str) -> list:
         result = self.kubectl(["-n", namespace, "get", "pods", "-o", "json"], timeout=30)
@@ -332,13 +368,18 @@ class Check:
 
     def inspect_pods(self, namespace: str) -> tuple[str, str] | None:
         items = self.pods(namespace)
+        baseline = self._ready_restarts.get(namespace)
+        if baseline is None:
+            self._record_ready_restarts(namespace)
+            baseline = self._ready_restarts.get(namespace) or {}
         for pod in items:
             service = self.pod_service(pod)
             status = pod.get("status") or {}
             for container in status.get("containerStatuses") or []:
                 if container.get("ready") is False:
                     return service, "is not ready"
-                if int(container.get("restartCount") or 0) > 0:
+                count = int(container.get("restartCount") or 0)
+                if count > baseline.get(self._container_key(service, container), 0):
                     return service, "restarted"
             if status.get("phase") not in (None, "Running"):
                 return service, f"phase {status.get('phase')}"
@@ -497,7 +538,7 @@ class Check:
                 saved = json.loads(body.decode() or "{}")
             except json.JSONDecodeError:
                 saved = {}
-            person_id = saved.get("id") or saved.get("idPerson")
+            person_id = saved.get("personId") or saved.get("id") or saved.get("idPerson")
             if not person_id:
                 return "backend", "saved record has no id"
             status, body, _headers = self.http(

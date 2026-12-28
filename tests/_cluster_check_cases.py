@@ -7,6 +7,7 @@ PASS is 0, FAIL is 1, NOT RUN is 2. The stand-in git does not read the real hist
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import inspect
 import os
@@ -144,7 +145,13 @@ class FakeCluster:
                     not_ready = FLAGS["not_ready"]
                     restart = FLAGS["restart"]
                     ready = "False" if not_ready else "True"
-                    restarts = "1" if restart else "0"
+                    restarts = "0"
+                    if restart:
+                        seen = STATE / "restart-gets"
+                        n = int(seen.read_text(encoding="utf-8")) if seen.exists() else 0
+                        n += 1
+                        seen.write_text(str(n), encoding="utf-8")
+                        restarts = str(n)
                     name = not_ready or restart or "backend"
                     sys.stdout.write(
                         '{"items":[{"metadata":{"name":"%s-0","labels":{"app":"%s"}},'
@@ -482,7 +489,7 @@ class ClusterCheckReviewTest(unittest.TestCase):
             return now["t"]
 
         def fake_kubectl(args, stdin=None, timeout=120):
-            if "wait" in args:
+            if "wait" in args or "rollout" in args:
                 now["t"] += 200
                 return completed(0)
             return completed(0)
@@ -577,4 +584,215 @@ class ClusterCheckReviewTest(unittest.TestCase):
         self.assertIsNotNone(
             problem,
             "a status without NoNewPrivs and Seccomp must not pass inspection",
+        )
+
+
+class ClusterCheckSecretTest(unittest.TestCase):
+    """Throwaway Secret: MFA key format, and one Secret reused on a lasting volume."""
+
+    def test_mfa_encryption_key_is_standard_base64_of_32_bytes(self):
+        module = load_check()
+        secret = module.Check(0).make_secret("notaire")
+        key = secret["stringData"]["NOTAIRE_MFA_ENCRYPTION_KEY"]
+        try:
+            raw = base64.b64decode(key, validate=True)
+        except Exception as error:
+            self.fail(
+                "NOTAIRE_MFA_ENCRYPTION_KEY must be standard Base64 of 32 bytes: "
+                + str(error)
+            )
+        self.assertEqual(
+            len(raw),
+            32,
+            "NOTAIRE_MFA_ENCRYPTION_KEY must decode to 32 bytes, got " + str(len(raw)),
+        )
+        self.assertEqual(
+            key,
+            base64.b64encode(raw).decode("ascii"),
+            "NOTAIRE_MFA_ENCRYPTION_KEY must be standard Base64, not URL-safe",
+        )
+
+    def test_second_apply_on_the_same_namespace_reuses_the_secret(self):
+        module = load_check()
+        check = module.Check(0)
+        applied: list[str] = []
+
+        def fake_kubectl(args, stdin=None, timeout=120):
+            if stdin and "POSTGRES_PASSWORD" in stdin:
+                applied.append(stdin)
+            return completed(0)
+
+        check.kubectl = fake_kubectl
+        check.render = lambda overlay: []
+        check.rewrite_images = lambda docs: docs
+        check.without_placeholder = lambda docs: docs
+        check.apply_docs = lambda docs: completed(0)
+
+        first = check.apply_release("notaire-r2", module.STAGING, lasting=True)
+        second = check.apply_release("notaire-r2", module.STAGING, lasting=True)
+        self.assertIsNone(first, first)
+        self.assertIsNone(second, second)
+        self.assertEqual(len(applied), 2, "each apply must send the Secret")
+        self.assertEqual(
+            applied[0],
+            applied[1],
+            "the second apply on the same namespace must reuse the Secret; "
+            "the volume keeps the first database password",
+        )
+
+        other: list[str] = []
+
+        def fake_kubectl_other(args, stdin=None, timeout=120):
+            if stdin and "POSTGRES_PASSWORD" in stdin:
+                other.append(stdin)
+            return completed(0)
+
+        check.kubectl = fake_kubectl_other
+        third = check.apply_release("notaire-r3", module.STAGING, lasting=True)
+        self.assertIsNone(third, third)
+        self.assertEqual(len(other), 1)
+        self.assertNotEqual(
+            applied[0],
+            other[0],
+            "a different namespace keeps its own Secret",
+        )
+
+
+def _ready_pod(service: str, restarts: int) -> dict:
+    return {
+        "metadata": {"name": service + "-0", "labels": {"app": service}},
+        "status": {
+            "phase": "Running",
+            "containerStatuses": [
+                {
+                    "name": service,
+                    "ready": True,
+                    "restartCount": restarts,
+                }
+            ],
+        },
+    }
+
+
+class ClusterCheckReadyTest(unittest.TestCase):
+    """Real-cluster faults: restarts, rollout wait, and the saved person id."""
+
+    def test_restart_before_ready_is_a_note_and_after_ready_is_a_fail(self):
+        module = load_check()
+        check = module.Check(0)
+        counts = {"backend": 1}
+        notes: list[str] = []
+
+        def fake_pods(namespace):
+            return [_ready_pod("backend", counts["backend"])]
+
+        def fake_kubectl(args, stdin=None, timeout=120):
+            return completed(0)
+
+        check.pods = fake_pods
+        check.kubectl = fake_kubectl
+        check.say = lambda text: notes.append(text)
+
+        problem = check.wait_ready("notaire")
+        self.assertIsNone(problem, problem)
+        problem = check.inspect_pods("notaire")
+        self.assertIsNone(
+            problem,
+            "a restart before the four services are ready must not fail: " + str(problem),
+        )
+        self.assertTrue(
+            any("NOTE" in text and "backend" in text for text in notes),
+            "a restart before ready must print a NOTE: " + str(notes),
+        )
+
+        problem = check.inspect_pods("notaire")
+        self.assertIsNone(problem, "an unchanged restart count after ready must pass")
+
+        counts["backend"] = 2
+        problem = check.inspect_pods("notaire")
+        self.assertIsNotNone(
+            problem,
+            "a restart after the four services are ready must fail",
+        )
+        self.assertEqual(problem[0], "backend")
+
+    def test_wait_ready_succeeds_when_no_pod_exists_yet(self):
+        module = load_check()
+        check = module.Check(0)
+
+        def fake_kubectl(args, stdin=None, timeout=120):
+            if "wait" in args:
+                return completed(1, "", "error: no matching resources found")
+            return completed(0)
+
+        check.kubectl = fake_kubectl
+        check.pods = lambda namespace: []
+        problem = check.wait_ready("notaire")
+        self.assertIsNone(
+            problem,
+            "wait_ready must not fail when the pods are not listed yet: " + str(problem),
+        )
+
+    def test_wait_ready_uses_rollout_status_during_an_update(self):
+        module = load_check()
+        check = module.Check(0)
+        calls: list[list[str]] = []
+
+        def fake_kubectl(args, stdin=None, timeout=120):
+            calls.append(list(args))
+            if "wait" in args and "pod" in args:
+                return completed(
+                    1,
+                    "",
+                    "timed out waiting for the condition on pods/postgres-old",
+                )
+            return completed(0)
+
+        check.kubectl = fake_kubectl
+        check.pods = lambda namespace: []
+        problem = check.wait_ready("notaire")
+        self.assertIsNone(
+            problem,
+            "a terminating pod must not make wait_ready fail: " + str(problem),
+        )
+        joined = [" ".join(args) for args in calls]
+        self.assertTrue(
+            any("rollout" in item and "status" in item for item in joined),
+            "wait_ready must use rollout status: " + str(joined),
+        )
+        self.assertFalse(
+            any("wait" in args and "pod" in args for args in calls),
+            "wait_ready must not wait on pods, which match a pod that is going away: "
+            + str(joined),
+        )
+
+    def test_saved_person_id_is_read_from_personId(self):
+        module = load_check()
+        check = module.Check(0)
+        check._admin_user = "admin"
+        check._admin_password = "secret-password"
+
+        def fake_http(url, data=None, headers=None, method="GET"):
+            if url.endswith("/"):
+                return 200, b"ok", {}
+            if url.endswith("/api/v1/users/login"):
+                return 200, b'{"token":"t"}', {}
+            if url.endswith("/api/v1/people") and method == "POST":
+                return 201, b'{"personId": 22}', {}
+            if url.endswith("/api/v1/people/22"):
+                return 200, b'{"personId": 22}', {}
+            if "index-book" in url:
+                return 200, b"%PDF-1.4", {"Content-Type": "application/pdf"}
+            if url.endswith("/actuator/health"):
+                return 200, b"ok", {}
+            if url.endswith("/actuator/prometheus"):
+                return 404, b"", {}
+            return 500, b"", {}
+
+        check.proxy_url = lambda namespace: ("http://127.0.0.1:9", None)
+        check.http = fake_http
+        problem = check.user_path("notaire")
+        self.assertIsNone(
+            problem,
+            "the saved person id is personId: " + str(problem),
         )
