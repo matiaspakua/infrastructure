@@ -878,6 +878,50 @@ class RestrictionPageTest(unittest.TestCase):
             + undo,
         )
 
+    def _git(self, cwd: Path, *args: str) -> subprocess.CompletedProcess:
+        env = os.environ.copy()
+        env["GIT_AUTHOR_NAME"] = "nota22"
+        env["GIT_AUTHOR_EMAIL"] = "nota22@example.test"
+        env["GIT_COMMITTER_NAME"] = "nota22"
+        env["GIT_COMMITTER_EMAIL"] = "nota22@example.test"
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def _throwaway_previous_release(self, root: Path) -> Path:
+        repo = root / "infra-src"
+        shutil.copytree(KUSTOMIZE_ROOT, repo / "deploy" / "kustomize")
+        init = self._git(repo, "init")
+        self.assertEqual(init.returncode, 0, init.stderr)
+        added = self._git(repo, "add", "deploy/kustomize")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        committed = self._git(repo, "commit", "-m", "previous release")
+        self.assertEqual(committed.returncode, 0, committed.stderr)
+        tagged = self._git(repo, "tag", "infra-v1.1.2")
+        self.assertEqual(tagged.returncode, 0, tagged.stderr)
+        return repo
+
+    def _render_obtained_overlay(self, overlay: Path) -> None:
+        self.assertTrue(
+            overlay.is_dir(),
+            "the undo render path is missing: " + str(overlay),
+        )
+        docs = staging.kustomize_build(str(overlay))
+        names = {
+            (doc.get("metadata") or {}).get("name")
+            for doc in docs
+            if doc.get("kind") == "Deployment"
+        }
+        self.assertEqual(
+            names,
+            {"postgres", "backend", "frontend", "reverse-proxy"},
+            "the previous overlay must render the four services",
+        )
+
     def test_page_undo_render_path_of_the_previous_release_exists(self):
         text = page_text()
         undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
@@ -885,7 +929,6 @@ class RestrictionPageTest(unittest.TestCase):
         match = re.search(r"kustomize build\s+(\S+)", undo)
         self.assertTrue(match, "undo must render the previous overlay")
         render_rel = match.group(1)
-        written = INFRA / render_rel
         colocated = re.search(
             r'git --git-dir="\$\(git rev-parse --git-path modules/infra\)" archive\s+(\S+)\s+deploy/kustomize\s*\|\s*tar -x -C\s+(\S+)',
             undo,
@@ -893,16 +936,6 @@ class RestrictionPageTest(unittest.TestCase):
         standalone = re.search(
             r"(?m)^git archive\s+(\S+)\s+deploy/kustomize\s*\|\s*tar -x -C\s+(\S+)",
             undo,
-        )
-        obtain = colocated if ADOPTER_CHECKOUT else standalone
-        self.assertTrue(
-            written.is_dir()
-            or (
-                obtain
-                and render_rel
-                == f"{obtain.group(2)}/deploy/kustomize/overlays/staging"
-            ),
-            "the undo render path is missing: " + render_rel,
         )
         self.assertIn(
             "infra-v1.1.2",
@@ -917,117 +950,200 @@ class RestrictionPageTest(unittest.TestCase):
             standalone,
             "undo must obtain the previous release from the infrastructure repository in a standalone clone",
         )
+        self.assertEqual(colocated.group(1), "infra-v1.1.2")
+        self.assertEqual(standalone.group(1), "infra-v1.1.2")
         self.assertEqual(
-            colocated.group(1),
-            "infra-v1.1.2",
-            "undo must obtain the previous release infra-v1.1.2",
-        )
-        self.assertEqual(
-            standalone.group(1),
-            "infra-v1.1.2",
-            "undo must obtain the previous release infra-v1.1.2",
-        )
-        extract_rel = obtain.group(2) if obtain else "previous-release"
-        if written.is_dir():
-            render_dir = written
-        else:
-            if ADOPTER_CHECKOUT:
-                obtain_cwd = REPO_ROOT
-                infra_git = subprocess.run(
-                    ["git", "rev-parse", "--git-path", "modules/infra"],
-                    cwd=str(obtain_cwd),
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(
-                    infra_git.returncode,
-                    0,
-                    "the obtain cannot see the previous release: "
-                    + (infra_git.stderr or infra_git.stdout or "").strip(),
-                )
-                git_dir = infra_git.stdout.strip()
-                history_cmd = [
-                    "git",
-                    "--git-dir",
-                    git_dir,
-                    "rev-parse",
-                    "--verify",
-                    "infra-v1.1.2^{commit}",
-                ]
-                archive_cmd = [
-                    "git",
-                    "--git-dir",
-                    git_dir,
-                    "archive",
-                    "infra-v1.1.2",
-                    "deploy/kustomize",
-                ]
-            else:
-                obtain_cwd = INFRA
-                history_cmd = [
-                    "git",
-                    "rev-parse",
-                    "--verify",
-                    "infra-v1.1.2^{commit}",
-                ]
-                archive_cmd = [
-                    "git",
-                    "archive",
-                    "infra-v1.1.2",
-                    "deploy/kustomize",
-                ]
-            history = subprocess.run(
-                history_cmd,
-                cwd=str(obtain_cwd),
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(
-                history.returncode,
-                0,
-                "the obtain cannot see the previous release: "
-                + (history.stderr or history.stdout or "").strip(),
-            )
-            work = Path(tempfile.mkdtemp(prefix="nota22-undo-page-"))
-            self.addCleanup(shutil.rmtree, work, True)
-            extract = work / extract_rel
-            extract.mkdir(parents=True)
-            archive = subprocess.run(
-                archive_cmd,
-                cwd=str(obtain_cwd),
-                capture_output=True,
-            )
-            self.assertEqual(
-                archive.returncode,
-                0,
-                "cannot obtain the previous release: "
-                + (archive.stderr or b"").decode("utf-8", "replace"),
-            )
-            unpack = subprocess.run(
-                ["tar", "-x", "-C", str(extract)],
-                input=archive.stdout,
-                capture_output=True,
-            )
-            self.assertEqual(
-                unpack.returncode,
-                0,
-                unpack.stderr.decode("utf-8", "replace"),
-            )
-            render_dir = work / render_rel
-        self.assertTrue(
-            render_dir.is_dir(),
+            render_rel,
+            f"{standalone.group(2)}/deploy/kustomize/overlays/staging",
             "the undo render path is missing: " + render_rel,
         )
-        docs = staging.kustomize_build(str(render_dir))
-        names = {
-            (doc.get("metadata") or {}).get("name")
-            for doc in docs
-            if doc.get("kind") == "Deployment"
-        }
+        work = Path(tempfile.mkdtemp(prefix="nota22-undo-page-"))
+        self.addCleanup(shutil.rmtree, work, True)
+        previous = self._throwaway_previous_release(work)
+
+        standalone_root = work / "standalone"
+        shutil.copytree(previous, standalone_root)
+        extract = standalone_root / standalone.group(2)
+        extract.mkdir()
+        archive = subprocess.run(
+            ["git", "archive", "infra-v1.1.2", "deploy/kustomize"],
+            cwd=str(standalone_root),
+            capture_output=True,
+        )
         self.assertEqual(
-            names,
-            {"postgres", "backend", "frontend", "reverse-proxy"},
-            "the previous overlay must render the four services",
+            archive.returncode,
+            0,
+            "cannot obtain the previous release: "
+            + (archive.stderr or b"").decode("utf-8", "replace"),
+        )
+        unpack = subprocess.run(
+            ["tar", "-x", "-C", str(extract)],
+            input=archive.stdout,
+            capture_output=True,
+        )
+        self.assertEqual(unpack.returncode, 0, unpack.stderr.decode("utf-8", "replace"))
+        self._render_obtained_overlay(standalone_root / render_rel)
+
+        parent = work / "colocated"
+        parent.mkdir()
+        init = self._git(parent, "init")
+        self.assertEqual(init.returncode, 0, init.stderr)
+        added = self._git(
+            parent,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            str(previous),
+            "infra",
+        )
+        self.assertEqual(added.returncode, 0, added.stderr)
+        extract = parent / colocated.group(2)
+        extract.mkdir()
+        git_dir = self._git(parent, "rev-parse", "--git-path", "modules/infra")
+        self.assertEqual(
+            git_dir.returncode,
+            0,
+            "the obtain cannot see the previous release: "
+            + (git_dir.stderr or git_dir.stdout or "").strip(),
+        )
+        archive = subprocess.run(
+            [
+                "git",
+                "--git-dir",
+                git_dir.stdout.strip(),
+                "archive",
+                "infra-v1.1.2",
+                "deploy/kustomize",
+            ],
+            cwd=str(parent),
+            capture_output=True,
+        )
+        self.assertEqual(
+            archive.returncode,
+            0,
+            "the obtain cannot see the previous release: "
+            + (archive.stderr or b"").decode("utf-8", "replace"),
+        )
+        unpack = subprocess.run(
+            ["tar", "-x", "-C", str(extract)],
+            input=archive.stdout,
+            capture_output=True,
+        )
+        self.assertEqual(unpack.returncode, 0, unpack.stderr.decode("utf-8", "replace"))
+        self._render_obtained_overlay(parent / render_rel)
+
+        wrong = subprocess.run(
+            ["git", "archive", "infra-v1.1.2", "deploy/kustomize"],
+            cwd=str(parent),
+            capture_output=True,
+        )
+        self.assertNotEqual(
+            wrong.returncode,
+            0,
+            "the co-located root must not read the previous release from the parent repository",
+        )
+
+    def test_page_undo_carries_the_running_postgres_data_claim(self):
+        text = page_text()
+        undo = section_after(text, "## Undo") or section_after(text, "## Rollback")
+        self.assertTrue(undo, "the operation page must describe how to undo")
+        lowered = undo.lower()
+        self.assertTrue(
+            "temporary" in lowered and ("eras" in lowered or "lost" in lowered),
+            "undo on temporary storage must say that it erases the data",
+        )
+        self.assertIn(
+            "verified copy",
+            lowered,
+            "undo on temporary storage must ask for a verified copy first",
+        )
+        work = Path(tempfile.mkdtemp(prefix="nota22-undo-claim-"))
+        self.addCleanup(shutil.rmtree, work, True)
+        docs = staging.kustomize_build(str(STAGING_DIR))
+        (work / "rendered-undo.yaml").write_text(
+            yaml.safe_dump_all(docs, sort_keys=False),
+            encoding="utf-8",
+        )
+        running = {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "postgres"},
+            "spec": {
+                "template": {
+                    "spec": {
+                        "volumes": [
+                            {
+                                "name": "postgres-data",
+                                "persistentVolumeClaim": {"claimName": "postgres-data"},
+                            },
+                            {"name": "postgres-socket", "emptyDir": {}},
+                        ]
+                    }
+                }
+            },
+        }
+        bindir = work / "bin"
+        bindir.mkdir()
+        kubectl = bindir / "kubectl"
+        kubectl.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "-n" ]; then shift 2; fi\n'
+            'if [ "$1" = "get" ]; then\n'
+            "  cat <<'EOF'\n"
+            + yaml.safe_dump(running, sort_keys=False)
+            + "EOF\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        kubectl.chmod(kubectl.stat().st_mode | stat.S_IEXEC)
+        env = os.environ.copy()
+        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+        blocks = re.findall(r"```bash\n(.*?)```", undo, re.S)
+        ran = False
+        for block in blocks:
+            if "rendered-undo" not in block and "postgres-data" not in block:
+                continue
+            ran = True
+            script = "\n".join(
+                line
+                for line in block.splitlines()
+                if not line.startswith("kustomize build")
+            )
+            result = subprocess.run(
+                ["bash", "-c", script],
+                cwd=str(work),
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(
+                result.returncode,
+                0,
+                "the undo transformation failed: "
+                + (result.stderr or result.stdout or ""),
+            )
+        self.assertTrue(ran, "undo must give the commands that write rendered-undo-stopped.yaml")
+        stopped = work / "rendered-undo-stopped.yaml"
+        self.assertTrue(stopped.is_file(), "undo must write rendered-undo-stopped.yaml")
+        rendered = [doc for doc in yaml.safe_load_all(stopped.read_text(encoding="utf-8")) if doc]
+        postgres = next(
+            doc
+            for doc in rendered
+            if doc.get("kind") == "Deployment"
+            and (doc.get("metadata") or {}).get("name") == "postgres"
+        )
+        volumes = (
+            ((postgres.get("spec") or {}).get("template") or {}).get("spec") or {}
+        ).get("volumes") or []
+        data = next(volume for volume in volumes if volume.get("name") == "postgres-data")
+        self.assertEqual(
+            (data.get("persistentVolumeClaim") or {}).get("claimName"),
+            "postgres-data",
+            "undo must carry the postgres-data claim of the running Deployment: "
+            + str(data),
         )
 
     def test_page_undo_folder_question_takes_names_from_the_running_database(self):

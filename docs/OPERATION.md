@@ -283,6 +283,10 @@ test -s notaire-before-update.sql
 
 ## Undo
 
+Undo on temporary storage **erases** the data unless a verified copy exists
+first. Copy the database as in the update steps above before anything is
+applied.
+
 Ask which data folder the hardened database used, while it is still running.
 The question takes the user and the database name from the running database:
 
@@ -329,6 +333,16 @@ python3 -c 'import yaml,sys; docs=[d for d in yaml.safe_load_all(open("rendered-
 for d in docs:
     if d.get("kind")=="Deployment" and (d.get("metadata") or {}).get("name")=="postgres":
         d.setdefault("spec", {})["replicas"] = 0
+yaml.safe_dump_all(docs, open("rendered-undo-stopped.yaml","w"), sort_keys=False)'
+kubectl -n notaire get deploy/postgres -o yaml > running-postgres.yaml
+python3 -c 'import yaml
+running=yaml.safe_load(open("running-postgres.yaml"))
+data=next(v for v in running["spec"]["template"]["spec"]["volumes"] if v.get("name")=="postgres-data")
+docs=[d for d in yaml.safe_load_all(open("rendered-undo-stopped.yaml")) if d]
+for d in docs:
+    if d.get("kind")=="Deployment" and (d.get("metadata") or {}).get("name")=="postgres":
+        vols=d["spec"]["template"]["spec"]["volumes"]
+        d["spec"]["template"]["spec"]["volumes"]=[data if v.get("name")=="postgres-data" else v for v in vols]
 yaml.safe_dump_all(docs, open("rendered-undo-stopped.yaml","w"), sort_keys=False)'
 kubectl apply -f rendered-undo-stopped.yaml
 ```
