@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Cluster check with fake kind, kubectl and docker (#2641, NOTA-22).
+"""Cluster check with fake kind, kubectl, docker and git (#2641, NOTA-22).
 
 Imported by test_staging_kustomize.py. A missing check is a fail, never a skip.
-PASS is 0, FAIL is 1, NOT RUN is 2.
+PASS is 0, FAIL is 1, NOT RUN is 2. The stand-in git does not read the real history.
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ class FakeCluster:
             "refused": flags.get("refused", ""),
             "delete_fails": "1" if flags.get("delete_fails") else "",
             "hold": "1" if flags.get("hold") else "",
+            "missing_previous": "1" if flags.get("missing_previous") else "",
         }
         self._write_tools()
 
@@ -165,6 +166,31 @@ class FakeCluster:
                 """
             ),
         )
+        write_executable(
+            self.bin / "git",
+            textwrap.dedent(
+                f"""\
+                #!/usr/bin/env python3
+                import sys
+                from pathlib import Path
+                LOG = Path({str(self.log)!r})
+                FLAGS = {self.flags!r}
+                PREVIOUS = "infra-v1.1.2"
+                args = sys.argv[1:]
+                with LOG.open("a", encoding="utf-8") as handle:
+                    handle.write("git " + " ".join(args) + "\\n")
+                if args[:2] == ["rev-parse", "--verify"]:
+                    spec = args[2] if len(args) > 2 else ""
+                    if FLAGS["missing_previous"] or PREVIOUS not in spec:
+                        sys.stderr.write("Needed a single revision\\n")
+                        sys.exit(1)
+                    sys.stdout.write("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n")
+                    sys.exit(0)
+                sys.stderr.write("stand-in git does not run " + " ".join(args) + "\\n")
+                sys.exit(1)
+                """
+            ),
+        )
 
     def env(self, extra: dict | None = None, hide: tuple[str, ...] = ()) -> dict:
         env = os.environ.copy()
@@ -247,18 +273,22 @@ class ClusterCheckCaseTest(unittest.TestCase):
             self.assertIn("backend", output)
             self.assertNotIn("PASS", output)
 
-    def test_nested_copy_reads_the_infrastructure_git_history(self):
+    def test_missing_previous_release_is_not_run(self):
         with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:
-            harness = FakeCluster(Path(tmp), not_ready="backend")
+            harness = FakeCluster(Path(tmp), missing_previous=True)
             result = run_check(harness)
             output = result.stdout + result.stderr
-            self.assertNotIn(
-                "previous release",
-                output,
-                "the check must find infra-v1.1.2 in the infrastructure git history: "
-                + output,
+            self.assertEqual(result.returncode, NOT_RUN, output)
+            self.assertRegex(output, r"NOT RUN:")
+            self.assertIn("previous release", output)
+            self.assertIn("infra-v1.1.2", output)
+            self.assertNotIn("PASS", output)
+            self.assertNotEqual(result.returncode, PASS)
+            self.assertNotEqual(result.returncode, FAIL)
+            self.assertIsNone(
+                harness.cluster_name(),
+                "a missing previous release must not start a cluster: " + output,
             )
-            self.assertEqual(result.returncode, FAIL, output)
 
     def test_restart_is_a_named_fail(self):
         with tempfile.TemporaryDirectory(prefix="nota22-check-") as tmp:

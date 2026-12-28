@@ -88,7 +88,6 @@ class Check:
         self.created = False
         self.secret_values: list[str] = []
         self.env = os.environ.copy()
-        self._product_git: Path | None = None
 
     def say(self, text: str) -> None:
         for value in self.secret_values:
@@ -140,47 +139,8 @@ class Check:
             return "docker is not reachable"
         return None
 
-    def product_git(self) -> Path:
-        """Checkout that holds this product's release tags.
-
-        A copy of this tree under an adopter has no git directory of its own.
-        Git would then read the adopter's history, which has no infra-v* tags.
-        """
-        if self._product_git is not None:
-            return self._product_git
-        chosen = ROOT
-        if not (ROOT / ".git").exists():
-            toplevel = self.run(["git", "rev-parse", "--show-toplevel"])
-            top = (
-                Path(toplevel.stdout.strip()).resolve()
-                if toplevel.returncode == 0
-                else None
-            )
-            if top is None or top != ROOT.resolve():
-                here = ROOT.resolve()
-                for candidate in (
-                    here.parent.parent / "infrastructure",
-                    here.parent / "infrastructure",
-                ):
-                    if not (candidate / ".git").exists():
-                        continue
-                    if not (candidate / "deploy" / "kustomize").is_dir():
-                        continue
-                    probe = self.run(
-                        ["git", "rev-parse", "--verify", f"{PREVIOUS}^{{commit}}"],
-                        cwd=candidate,
-                    )
-                    if probe.returncode == 0:
-                        chosen = candidate
-                        break
-        self._product_git = chosen
-        return chosen
-
     def previous_missing(self) -> str | None:
-        result = self.run(
-            ["git", "rev-parse", "--verify", f"{PREVIOUS}^{{commit}}"],
-            cwd=self.product_git(),
-        )
+        result = self.run(["git", "rev-parse", "--verify", f"{PREVIOUS}^{{commit}}"])
         if result.returncode != 0:
             return f"previous release {PREVIOUS} is not in the git history"
         return None
@@ -628,7 +588,7 @@ class Check:
                 ["git", "archive", PREVIOUS, "deploy/kustomize"],
                 stdout=handle,
                 stderr=subprocess.PIPE,
-                cwd=str(self.product_git()),
+                cwd=str(ROOT),
                 env=self.env,
             )
         if result.returncode != 0:
