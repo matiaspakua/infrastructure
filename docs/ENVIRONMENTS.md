@@ -94,6 +94,8 @@ review; the k6 report records one host, not a cluster.
 The four services run as users 999, 1000, 1001 and 101, on a read-only file
 system, with the writable places named on the operation page.
 
+A pod restart loses the database (#2489). This installation must not hold an office's data.
+
 ```bash
 bash scripts/validate-manifests.sh
 kustomize build deploy/kustomize/overlays/staging

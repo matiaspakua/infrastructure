@@ -64,7 +64,8 @@ if ! docker network inspect "$APP_NETWORK" &> /dev/null; then
         docker network create "$APP_NETWORK"
     else
         echo -e "${RED}✗ Application network '$APP_NETWORK' not found.${NC}"
-        echo -e "  Start the application first: ${YELLOW}bash workspace/stack/start.sh${NC}"
+        echo -e "  Start an office installation with: ${YELLOW}docker compose -f docker-compose.prod.yml --env-file .env up -d --build${NC}"
+        echo -e "  Development only: ${YELLOW}bash workspace/stack/start.sh${NC}"
         exit 1
     fi
 fi

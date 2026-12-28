@@ -29,6 +29,8 @@ deploy/kustomize/
   overlays/prod/        # GHCR 0.12.0 tags + environment=production
 ```
 
+A pod restart loses the database (#2489). This installation must not hold an office's data.
+
 ## Quick start
 
 ```bash
