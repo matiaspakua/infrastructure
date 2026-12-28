@@ -518,6 +518,29 @@ class RestrictionManifestTest(unittest.TestCase):
             "the backend image needs the Notaire repository root as its context",
         )
 
+    def test_ci_cluster_job_installs_kind_in_a_folder_the_job_can_chmod(self):
+        workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["cluster"]["steps"]
+        install = next(
+            step for step in steps if step.get("name") == "Install kind and kustomize"
+        )
+        script = install["run"]
+        self.assertNotIn(
+            "/usr/local/bin/kind",
+            script,
+            "the cluster job must not chmod the runner's kind in /usr/local/bin",
+        )
+        self.assertRegex(
+            script,
+            r'chmod \+x "\$HOME/bin/kind"',
+            "kind must be installed in a folder this job can chmod",
+        )
+        self.assertIn(
+            'echo "$HOME/bin" >> "$GITHUB_PATH"',
+            script,
+            "later steps must find the kind this job installed",
+        )
+
     def test_no_finding_is_suppressed(self):
         ignores = list(INFRA.glob(".trivyignore*")) + list(INFRA.glob("**/.trivyignore*"))
         self.assertEqual(ignores, [], f"Trivy ignore files are refused: {ignores}")
